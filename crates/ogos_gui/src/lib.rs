@@ -5133,7 +5133,6 @@ impl<'a> MediaBrowser<'a> {
         let opacity = self.animation.get_opacity(ui);
         ui.set_opacity(opacity);
 
-        let background_resp = ui.interact(ui.min_rect(), ui.id().with("background"), egui::Sense::click());
         ui.add_space(self.manga.view[start_visible].offset);
 
         let mut visible_pages_displayable = true;
@@ -5146,12 +5145,17 @@ impl<'a> MediaBrowser<'a> {
         }
         for view_i in self.manga.visible_view.clone() {
             let page_extent = self.manga.view[view_i].extent;
-            let (page_rect, alloc_resp) = ui.allocate_exact_size([ui.min_size().x, page_extent.height].into(), egui::Sense::click());
+            let (alloc_rect, alloc_resp) = ui.allocate_exact_size([ui.min_size().x, page_extent.height].into(), egui::Sense::click());
 
-            let image_resp = visible_pages_displayable.and_then(|| try_add_image_manga(ui, &mut self.manga.view[view_i].image_state, page_rect, self.manga.night_light_tint));
+            let image_resp = visible_pages_displayable.and_then(||
+                try_add_image_manga(ui, &mut self.manga.view[view_i].image_state, alloc_rect, self.manga.night_light_tint)
+            );
+            let final_resp = match image_resp {
+                Some(image_resp) => image_resp.union(alloc_resp),
+                None => alloc_resp
+            };
 
-            let image_or_alloc_resp = image_resp.unwrap_or(alloc_resp);
-            self.context_menu_manga(viewport, &image_or_alloc_resp.union(background_resp.clone()));
+            self.context_menu_manga(viewport, &final_resp);
         }
 
         // let info = &[
@@ -5176,7 +5180,7 @@ impl<'a> MediaBrowser<'a> {
             false => egui::PopupCloseBehavior::IgnoreClicks
         };
 
-        let context_menu_open = egui::Popup::context_menu(resp)
+        let menu = egui::Popup::context_menu(resp)
             .close_behavior(close_behaviour)
             .show(|ui| {
                 if let CursorVisibility::Hidden { .. } = self.manga.cursor_visibility {
@@ -5202,16 +5206,17 @@ impl<'a> MediaBrowser<'a> {
                 ui.separator();
 
                 self.exit_button(ui);
-            })
-            .is_some();
+            });
 
-        // If hide cursor on close
-        if !context_menu_open && self.manga.context_menu_open &&
+        // Hide cursor on close
+        if menu.is_none() &&
+            self.manga.context_menu_open &&
             self.manga.should_hide_cursor
         {
             self.manga.hide_cursor_anchor = Some(now!());
         }
-        self.manga.context_menu_open = context_menu_open;
+
+        self.manga.context_menu_open = menu.is_some();
     }
 
     fn save_submenu_manga(&mut self, ui: &mut egui::Ui) {
