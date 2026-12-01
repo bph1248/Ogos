@@ -2709,7 +2709,7 @@ fn scale_image_common(image: image::RgbaImage, extent: Extent2dF, filter: fir::F
             dst_height,
         );
 
-        let res = (|| -> ResVar<_> {
+        let res = invoke!(-> ResVar<_> {
             let opts = fir::ResizeOptions { algorithm: fir::ResizeAlg::Convolution(filter), ..default!() };
             ts.resizer.resize(&src_linear, &mut dst_linear, &opts)?;
             ts.resizer.reset_internal_buffers();
@@ -2721,7 +2721,7 @@ fn scale_image_common(image: image::RgbaImage, extent: Extent2dF, filter: fir::F
             linear_srgb::default::linear_to_srgb_u8_rgba_slice(&dst_linear, &mut srgb);
 
             Ok(srgb)
-        })();
+        });
         // ts.src_linear = src_linear.into_raw();
         // ts.dst_linear = dst_linear.into_raw();
         let srgb = res?;
@@ -3064,7 +3064,7 @@ fn ferry_images_manga(info: FerryImagesInfoManga) {
         let error_sx = error_sx.clone();
 
         thread_pool.enqueue_high(move || {
-            (|| -> Res<()> {
+            invoke!(-> Res<_> {
                 let ferry_image_manga_info = FerryImageMangaInfo {
                     ctx,
                     archive_path,
@@ -3079,7 +3079,7 @@ fn ferry_images_manga(info: FerryImagesInfoManga) {
                 ferry_image_manga(ferry_image_manga_info)?;
 
                 Ok(())
-            })()
+            })
             .unwrap_or_else(|err| {
                 let msg = format!("failed to ferry image: {}", err);
                 send_log_err_msg(&error_sx, msg);
@@ -3094,7 +3094,7 @@ fn fix_background_brush(hnd: Win32WindowHandle) {
     }
 
     let hwnd = HWND(hnd.hwnd.get() as *mut c_void);
-    (|| -> Res<()> {
+    invoke!(-> Res<_> {
         unsafe {
             let luma = DARK_GRAY.r();
             let new_brush = CreateSolidBrush(make_colorref(luma, luma, luma));
@@ -3113,7 +3113,7 @@ fn fix_background_brush(hnd: Win32WindowHandle) {
         }
 
         Ok(())
-    })()
+    })
     .unwrap_or_else(|err| {
         error!("{}: failed to set background brush: {}", module_path!(), err);
     });
@@ -3272,7 +3272,7 @@ fn make_galley(ui: &mut egui::Ui, text: String, text_style: egui::TextStyle) -> 
 
 fn open_media(path: PathBuf, file_kind: FileKind, maintain_sample_rate: bool, override_glsl_shaders: bool, discord_activity_info: Option<DiscordActivityInfo>, discord_display_kind: DiscordDisplayKind, error_sx: mpmc::Sender<String>) {
     thread::spawn(move || {
-        (|| -> Res<()> {
+        invoke!(-> Res<_> {
             let ipc_client = discord_activity_info.as_ref().map(|activity_info| -> Res<_> {
                 let mut ipc_client = DiscordIpcClient::new(activity_info.app_id.as_str());
 
@@ -3300,7 +3300,7 @@ fn open_media(path: PathBuf, file_kind: FileKind, maintain_sample_rate: bool, ov
             }
 
             Ok(())
-        })()
+        })
         .unwrap_or_else(|err| {
             let msg = format!("failure handling media: {}", err);
             send_log_err_msg(&error_sx, msg);
