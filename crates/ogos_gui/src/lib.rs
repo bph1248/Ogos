@@ -6681,8 +6681,8 @@ impl<'a> MediaBrowser<'a> {
     }
 
     fn grid_cell_multi_selection_tags_submenu(&mut self, ui: &mut egui::Ui) {
-        let add_button_resp = ui.button("Add");
-        let remove_button_resp = ui.button("Remove");
+        let add_button_resp = ui.add_enabled(!self.grid_cell_tags_menu_multi_selection.is_empty(), egui::Button::new("Add"));
+        let remove_button_resp = ui.add_enabled(!self.grid_cell_tags_menu_multi_selection.is_empty(), egui::Button::new("Remove"));
 
         ui.separator();
 
