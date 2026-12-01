@@ -306,7 +306,9 @@ pub fn field_visit(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     match &input.data {
         Data::Struct(data_struct) => match &data_struct.fields {
             Fields::Named(fields) => for field in &fields.named {
-                if let Some(attr) = field.attrs.iter().find(|attr| attr.path().get_ident().is_some_and(|ident| ident == "field_visit")) {
+                for attr in field.attrs.iter()
+                    .filter(|attr| attr.path().get_ident().is_some_and(|ident| ident == "field_visit"))
+                {
                     if let Meta::NameValue(nv) = &attr.meta &&
                         let Expr::Lit(ExprLit { lit, .. }) = &nv.value &&
                         let Lit::Str(lit_str) = lit

@@ -3482,7 +3482,7 @@ struct MediaBrowser<'a> {
     center_window: bool,
     window_inner_extent: Extent2dF,
     window_windowed_inner_extent: Option<Extent2dF>,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     window_inner_extent_text: Extent2dText, // 'Viewport'
     viewport_focused: bool,
     reactive_mode: ReactiveMode,
@@ -3499,8 +3499,9 @@ struct MediaBrowser<'a> {
     grid_entry_i: usize,
     grid_entries_selection: HashSet<usize>,
     grid_entries_selection_kind: Option<SelectionKind>,
+    grid_background_context_menu_open: bool,
     grid_cell_size: egui::Vec2,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     grid_cell_extent_text: Extent2dText, // 'Image'
     grid_cell_space: egui::Vec2,
     grid_cell_strokes: Vec<egui::Rect>,
@@ -3512,14 +3513,14 @@ struct MediaBrowser<'a> {
     grid_view_i: usize,
     grid_view_pending_op: Option<GridViewOp>,
     lookahead: usize,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     lookahead_edit: String,
     lookahead_display: String,
     proximity: usize,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     proximity_edit: String,
     proximity_display: String,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     animation: AnimationInfo,
     residence: Range<usize>,
     stream: Stream,
@@ -3539,14 +3540,14 @@ struct MediaBrowser<'a> {
     details_grid_entry_i: usize,
     details_dir_entries: Vec<DirEntryInfo>,
     details_cell_size: egui::Vec2,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     details_cell_size_text: Extent2dText,
     details_hovered_dir_entry_i: usize,
     details_levels: Vec<PathBuf>,
     scroll_kind: ScrollKind,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     ease_in_out_scroller: EaseInOutScroller,
-    #[field_visit = "visit_grid_cell_context_menu_text_edits"]
+    #[field_visit = "visit_grid_common_context_menu_text_edits"]
     spring_damper_scroller: SpringDamperScroller,
     maintain_sample_rate: bool,
     override_glsl_shaders: bool,
@@ -4044,6 +4045,7 @@ impl<'a> MediaBrowser<'a> {
             grid_entry_i: default!(),
             grid_entries_selection: default!(),
             grid_entries_selection_kind: default!(),
+            grid_background_context_menu_open: default!(),
             grid_cell_size,
             grid_cell_extent_text: default!(),
             grid_cell_space,
@@ -4789,21 +4791,40 @@ impl<'a> MediaBrowser<'a> {
 
         self.tag_win(ui);
 
-        let background_builder = egui::UiBuilder::new().sense(egui::Sense::click());
-        let background_resp = ui.scope_builder(background_builder, |ui| self.grid_view(ui)).response;
+        // Grid view
+        let background_resp = ui.scope_builder(
+            egui::UiBuilder::new().sense(egui::Sense::click()),
+            |ui| self.grid_view(ui)
+        )
+        .response;
 
+        // Grid entries selection
         if background_resp.clicked() || background_resp.secondary_clicked() {
             self.clear_grid_entries_selection();
         }
 
+        self.grid_background_context_menu(background_resp);
+    }
+
+    fn grid_background_context_menu(&mut self, background_resp: egui::Response) {
         let close_behaviour = match background_resp.clicked_elsewhere() {
             true => egui::PopupCloseBehavior::CloseOnClickOutside,
             false => egui::PopupCloseBehavior::IgnoreClicks
         };
 
-        egui::Popup::context_menu(&background_resp)
+        let menu = egui::Popup::context_menu(&background_resp)
             .close_behavior(close_behaviour)
             .show(|ui| self.common_grid_submenus(ui));
+
+        match menu {
+            Some(_) => if !self.grid_background_context_menu_open {
+                self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
+                self.grid_background_context_menu_open = true;
+            },
+            None => if self.grid_background_context_menu_open {
+                self.grid_background_context_menu_open = false;
+            }
+        }
     }
 
     fn central_panel_details(&mut self, ui: &mut egui::Ui) {
@@ -6316,6 +6337,7 @@ impl<'a> MediaBrowser<'a> {
             Some(menu_id) => if self.grid_cell_context_menu_open.is_none_or(|saved_id| menu_id != saved_id) {
                 // Menu is opening or changing cell
                 self.visit_grid_cell_context_menu_text_edits(ClearingVisitor);
+                self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
                 self.grid_cell_context_menu_open = Some(menu_id);
             },
             None => if self.grid_cell_context_menu_open.is_some_and(|saved_id| [single_id, multi_id].contains(&saved_id)) {
