@@ -6686,9 +6686,16 @@ impl<'a> MediaBrowser<'a> {
 
         ui.separator();
 
-        for (tag, set) in self.tags.iter() { if !set.is_empty() {
+        for (tag, set) in self.tags.iter()
+            .filter(|(_, set)| !set.is_empty())
+        {
             let mut tag_checked = self.grid_cell_tags_menu_multi_selection.contains(tag);
-            let tag_checkbox_resp = ui.checkbox(&mut tag_checked, tag.as_ref());
+            let selected_entry_is_tagged = self.grid_entries_selection.iter().any(|grid_entry_i| set.contains(grid_entry_i));
+            let indeterminate = !tag_checked && selected_entry_is_tagged;
+
+            let tag_checkbox = egui::Checkbox::new(&mut tag_checked, tag.as_ref())
+                .indeterminate(indeterminate);
+            let tag_checkbox_resp = ui.add(tag_checkbox);
 
             if tag_checkbox_resp.clicked() {
                 match tag_checked {
@@ -6696,7 +6703,7 @@ impl<'a> MediaBrowser<'a> {
                     false => self.grid_cell_tags_menu_multi_selection.remove(tag)
                 };
             }
-        } }
+        }
 
         if add_button_resp.clicked() {
             for tag in self.grid_cell_tags_menu_multi_selection.drain() {
