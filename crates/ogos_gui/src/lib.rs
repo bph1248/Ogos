@@ -2820,10 +2820,11 @@ fn ferry_base_image(info: FerryBaseImageInfo) -> Res1<()> {
         }
     };
 
-    let mut scaled_ready_guard = scaled_ready.write();
-    if cancel.check(None).is_ok() {
-        scaled_ready_guard.signal();
-    }
+    scaled_ready.write_scope(|mut scaled_ready| {
+        if cancel.check(None).is_err() { return }
+
+        scaled_ready.signal();
+    });
 
     res
 }
