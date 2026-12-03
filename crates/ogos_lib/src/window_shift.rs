@@ -599,11 +599,7 @@ fn foreground_disallows_shift(fg_hwnd: HWND, screen_extent: Extent2d) -> Res<boo
     let fg_class = fg_hwnd.get_class()?;
     let fg_class_disallows_shift = !matches!(fg_class.as_str(), PROGMAN_CLASS_NAME | WORKERW_CLASS_NAME);
 
-    if fg_is_fullscreen && fg_class_disallows_shift {
-        return Ok(true)
-    }
-
-    Ok(false)
+    Ok(fg_is_fullscreen && fg_class_disallows_shift)
 }
 
 fn begin(init: Init, rx: &mpsc::Receiver<Msg>) -> Res<()> { unsafe {

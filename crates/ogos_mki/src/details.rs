@@ -347,11 +347,11 @@ impl Registry {
         let pressed = &self.pressed.lock().unwrap();
         let mut fmt = String::new();
         write!(&mut fmt, "[").expect("cannot fail");
-        for i in 0..pressed.pressed.len() {
+        for (i, event) in pressed.pressed.iter().enumerate() {
             if i != 0 {
                 write!(&mut fmt, ", ").expect("cannot fail");
             }
-            write!(&mut fmt, "{}", pressed.pressed[i]).expect("cannot fail");
+            write!(&mut fmt, "{}", event).expect("cannot fail");
         }
         write!(&mut fmt, "]").expect("cannot fail");
 
