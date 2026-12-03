@@ -2829,7 +2829,6 @@ version = "0.13.0"
 dependencies = [
  "const_format",
  "discord-rich-presence",
- "eframe",
  "ogos_common",
  "ogos_core",
  "ogos_err",
@@ -2976,7 +2975,6 @@ dependencies = [
  "concat-string",
  "const_format",
  "crossbeam",
- "hidapi",
  "log",
  "log-panics",
  "mki",

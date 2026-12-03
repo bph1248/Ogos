@@ -17,7 +17,6 @@ clap = { workspace = true }
 concat-string = { workspace = true }
 const_format = { workspace = true }
 crossbeam = { workspace = true }
-hidapi = { version = "2.6.5", default-features = false, features = ["windows-native"] }
 log = { workspace = true }
 log-panics = "2.1.0"
 notify-debouncer-full = { workspace = true }
