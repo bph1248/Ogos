@@ -57,7 +57,6 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::Threading::*,
         UI::{
             Shell::*,
             WindowsAndMessaging::*
@@ -3824,10 +3823,7 @@ impl<'a> MediaBrowser<'a> {
     fn new(info: MediaBrowserInfo) -> Res<Self> {
         let MediaBrowserInfo { ctx, wgpu, window, window_inner_extent, image_dirs, cache_path, mut cache } = info;
 
-        unsafe {
-            let thread_hnd = GetCurrentThread();
-            SetThreadPriority(thread_hnd, THREAD_PRIORITY_ABOVE_NORMAL)?;
-        }
+        set_current_thread_priority(Priority::AboveNormal)?;
 
         let config = config::get().read()?;
 

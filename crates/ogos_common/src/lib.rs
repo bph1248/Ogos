@@ -39,7 +39,8 @@ use windows::{
         UI::{
             WindowsAndMessaging::*,
             Input::KeyboardAndMouse::*,
-        }
+        },
+        System::Threading::*
     }
 };
 
@@ -127,6 +128,27 @@ impl VarName for BroadcastMsg {
 pub enum ReadyMsg {
     PipeServer,
     WindowWatch(Tid)
+}
+
+pub enum Priority {
+    AboveNormal,
+    Normal
+}
+impl From<Priority> for PROCESS_CREATION_FLAGS {
+    fn from(value: Priority) -> Self {
+        match value {
+            Priority::AboveNormal => ABOVE_NORMAL_PRIORITY_CLASS,
+            Priority::Normal => NORMAL_PRIORITY_CLASS
+        }
+    }
+}
+impl From<Priority> for THREAD_PRIORITY {
+    fn from(value: Priority) -> Self {
+        match value {
+            Priority::AboveNormal => THREAD_PRIORITY_ABOVE_NORMAL,
+            Priority::Normal => THREAD_PRIORITY_NORMAL
+        }
+    }
 }
 
 macro_rules! impl_WmOgos {
@@ -428,6 +450,20 @@ pub fn send_cursor_pos(x: i32, y: i32, screen_extent: Extent2d) -> windows::core
     };
 
     SendInput(&[input], size_of::<INPUT>() as i32).win32_core_ok().map(|_| ())
+} }
+
+pub fn set_current_thread_priority(priority: Priority) -> ResVar<()> { unsafe {
+    let thread_hnd = GetCurrentThread();
+    SetThreadPriority(thread_hnd, priority.into())?;
+
+    Ok(())
+} }
+
+pub fn set_process_priority(priority: Priority) -> ResVar<()> { unsafe {
+    let process_hnd = GetCurrentProcess();
+    SetPriorityClass(process_hnd, priority.into())?;
+
+    Ok(())
 } }
 
 pub fn spawn_command(cmd: &mut Command) -> ResVar<Child> {

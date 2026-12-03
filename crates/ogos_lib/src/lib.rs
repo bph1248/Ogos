@@ -328,6 +328,8 @@ fn begin(cli: Cli, cli_path_kind: CliPathKind) -> Res<()> {
 }
 
 fn init() -> Res<(Cli, CliPathKind)> {
+    set_process_priority(Priority::Normal)?;
+
     let current_exe_path = env::current_exe()?;
     let current_exe_dir = current_exe_path.get_dir()?;
     let current_exe_file_name = current_exe_path.get_file_name()?;
