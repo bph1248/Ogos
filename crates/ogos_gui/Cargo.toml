@@ -53,4 +53,5 @@ zune-png = { workspace = true }
 [features]
 hotpath = ["hotpath/hotpath"]
 hotpath-alloc = ["hotpath/hotpath-alloc"]
-resize = []
+dev = []
+quick = []

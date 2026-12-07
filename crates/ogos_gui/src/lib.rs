@@ -213,7 +213,10 @@ struct Cache {
     manga: MangaCache,
     images: IndexSet<Arc<str>>,
     tags: Vec<Rc<str>>,
-    entries: HashMap<PathBuf, CacheEntryInfo>
+    entries: HashMap<PathBuf, CacheEntryInfo>,
+    #[cfg(feature = "dev")]
+    #[serde(default)]
+    dev: Dev
 }
 
 #[derive(Serialize, Deserialize)]
@@ -237,6 +240,25 @@ impl<T> FieldVisitor<T> for ClearingVisitor where
     fn visit(&mut self, field: &mut T) {
         field.clear_text_edits();
     }
+}
+
+#[cfg(feature = "dev")]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+struct Dev {
+    #[serde(skip)]
+    open_win: bool,
+    #[serde(skip)]
+    win_contains_pointer: bool,
+    #[serde(skip)]
+    constrain_context_menu_pos: bool,
+    #[serde(skip)]
+    capture_context_menu_pos: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid_context_menu_pos: Option<egui::Pos2>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details_context_menu_pos: Option<egui::Pos2>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manga_context_menu_pos: Option<egui::Pos2>
 }
 
 #[derive(Clone)]
@@ -1715,6 +1737,13 @@ enum RenderPassKind {
     Vertical
 }
 
+enum Request {
+    ClearSelection,
+    GoBack,
+    #[cfg(feature = "dev")]
+    OpenDevWin
+}
+
 enum SelectionKind {
     Single,
     Multi
@@ -2049,7 +2078,7 @@ fn blackman(x: f64) -> f64 {
     sinc(t) * window
 }
 
-#[cfg(feature = "resize")]
+#[cfg(feature = "quick")]
 fn blackman_filter() -> resize::Filter {
     resize::Filter::new(
         Box::new(|x: f32| -> f32 {
@@ -2633,7 +2662,7 @@ fn load_rgba_image_manga(archive_path: Arc<PathBuf>, archive_i: usize, image_kin
     Ok(image)
 }
 
-#[cfg(feature = "resize")]
+#[cfg(feature = "quick")]
 #[hotpath::measure]
 fn scale_image_common(image: image::RgbaImage, dst_extent: Extent2dF, _filter: fir::FilterType) -> ResVar<image::RgbaImage> {
     use rgb::FromSlice;
@@ -2677,7 +2706,7 @@ fn scale_image_common(image: image::RgbaImage, dst_extent: Extent2dF, _filter: f
     Ok(srgb)
 }
 
-#[cfg(not(feature = "resize"))]
+#[cfg(not(feature = "quick"))]
 #[hotpath::measure]
 fn scale_image_common(image: image::RgbaImage, extent: Extent2dF, filter: fir::FilterType) -> ResVar<image::RgbaImage> {
     WORKER_THREAD_STATE.with_borrow_mut(|ts| {
@@ -3360,15 +3389,6 @@ fn replace_dir_entries(entries: &mut Vec<DirEntryInfo>, dir: &Path) {
     .unwrap_or_else(|err| error!("{}: failed to read dir: {}: {}", module_path!(), dir.display(), err));
 }
 
-fn requested_clear_selection(ui: &mut egui::Ui) -> bool {
-    ui.ctx().input(|state| state.modifiers.ctrl && state.key_released(egui::Key::D))
-}
-
-fn requested_go_back(ui: &mut egui::Ui) -> bool {
-    ui.ctx().input(|state|
-        state.pointer.button_released(egui::PointerButton::Extra1) || state.key_released(egui::Key::Escape))
-}
-
 fn send_log_err_msg(error_sx: &mpmc::Sender<String>, msg: String) {
     error!("{}: {}", module_path!(), msg);
     error_sx.send(msg).unwrap();
@@ -3408,6 +3428,17 @@ fn to_discord_asset_name(s: impl AsRef<str>) -> String {
             }
         })
         .collect()
+}
+
+fn user_requested(ui: &mut egui::Ui, request: Request) -> bool {
+    ui.ctx().input(|state|
+        match request {
+            Request::ClearSelection => state.modifiers.ctrl && state.key_released(egui::Key::D),
+            Request::GoBack => state.pointer.button_released(egui::PointerButton::Extra1) || state.key_released(egui::Key::Escape),
+            #[cfg(feature = "dev")]
+            Request::OpenDevWin => state.key_pressed(egui::Key::Backtick)
+        }
+    )
 }
 
 struct Info {
@@ -3576,7 +3607,9 @@ struct MediaBrowser<'a> {
     error_sx: mpmc::Sender<String>,
     error_rx: mpmc::Receiver<String>,
     error_msg: String,
-    frame_count: usize
+    frame_count: usize,
+    #[cfg(feature = "dev")]
+    dev: Dev
 }
 impl<'a> eframe::App for MediaBrowser<'a> {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -3607,6 +3640,9 @@ impl<'a> eframe::App for MediaBrowser<'a> {
             self.enable_fullscreen = enable_fullscreen;
         });
 
+        #[cfg(feature = "dev")]
+        self.dev_win(ui);
+
         egui::CentralPanel::default()
             .frame(self.frame)
             .show(ui, |ui: &mut egui::Ui| {
@@ -3614,14 +3650,14 @@ impl<'a> eframe::App for MediaBrowser<'a> {
 
                 match self.view_kind {
                     ViewKind::Grid => {
-                        if requested_go_back(ui) && self.active_tag.is_some() {
+                        if user_requested(ui, Request::GoBack) && self.active_tag.is_some() {
                             self.reset_grid_view(ui);
                         }
 
                         self.central_panel_grid(ui)
                     },
                     ViewKind::Details => {
-                        if requested_go_back(ui) && !self.pop_dir() {
+                        if user_requested(ui, Request::GoBack) && !self.pop_dir() {
                             self.view_kind = ViewKind::Grid;
 
                             self.central_panel_grid(ui);
@@ -3637,7 +3673,7 @@ impl<'a> eframe::App for MediaBrowser<'a> {
                         }
                     }
                     ViewKind::Manga => {
-                        if requested_go_back(ui) {
+                        if user_requested(ui, Request::GoBack) {
                             self.frame = self.frame.fill(DARK_GRAY);
                             self.grid_entries[self.details_grid_entry_i].preset =
                                 self.manga.remember_settings.then(|| self.manga.make_preset());
@@ -3714,10 +3750,7 @@ impl<'a> eframe::App for MediaBrowser<'a> {
             self.open_error_win = true;
         }
 
-        egui::Window::new("Error")
-            .open(&mut self.open_error_win)
-            .auto_sized()
-            .show(ui, |ui| ui.label(self.error_msg.as_str()));
+        self.error_win(ui);
 
         if self.viewport_focused && (
             self.reactive_mode == ReactiveMode::Off ||
@@ -3769,6 +3802,9 @@ impl<'a> eframe::App for MediaBrowser<'a> {
             auto_scroller: self.manga.auto_scroller.as_()
         };
         self.cache.tags = self.tags.keys().cloned().collect();
+        #[cfg(feature = "dev")] {
+            self.cache.dev = self.dev;
+        }
 
         let mut grid_entry_tags = vec![Vec::with_capacity(self.tags.len()); self.grid_entries.len()];
         for (tag_i, (_, set)) in self.tags.iter().enumerate() {
@@ -3897,6 +3933,8 @@ impl<'a> MediaBrowser<'a> {
             damping_ratio: 1.,
             ..default!()
         };
+        #[cfg(feature = "dev")]
+        let dev = cache.dev;
 
         let manga_info = MangaInfo {
             scroll_kind: scroll_kind_manga,
@@ -4108,7 +4146,9 @@ impl<'a> MediaBrowser<'a> {
             error_sx,
             error_rx,
             error_msg,
-            frame_count: default!()
+            frame_count: default!(),
+            #[cfg(feature = "dev")]
+            dev
         })
     }
 
@@ -4782,6 +4822,59 @@ impl<'a> MediaBrowser<'a> {
         true
     }
 
+    #[cfg(feature = "dev")]
+    fn dev_win(&mut self, ui: &mut egui::Ui) {
+        let show_grid = |ui: &mut egui::Ui| {
+            ui.label("Grid");
+            if let Some(pos) = self.dev.grid_context_menu_pos {
+                ui.label(format!("{}, {}", pos.x, pos.y));
+            }
+            ui.end_row();
+
+            ui.label("Details");
+            if let Some(pos) = self.dev.details_context_menu_pos {
+                ui.label(format!("{}, {}", pos.x, pos.y));
+            }
+            ui.end_row();
+
+            ui.label("Manga");
+            if let Some(pos) = self.dev.manga_context_menu_pos {
+                ui.label(format!("{}, {}", pos.x, pos.y));
+            }
+            ui.end_row();
+        };
+
+        let show_win = |ui: &mut egui::Ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.dev.constrain_context_menu_pos, "Constrain");
+                self.dev.capture_context_menu_pos = ui.button("Capture").clicked();
+            });
+
+            ui.separator();
+
+            egui::Grid::new("grid")
+                .num_columns(2)
+                .show(ui, show_grid);
+        };
+
+        if user_requested(ui, Request::OpenDevWin) {
+            self.dev.open_win = !self.dev.open_win;
+        }
+        let win = egui::Window::new("Dev")
+            .open(&mut self.dev.open_win)
+            .max_width(SUBMENU_WIDTH_LRG)
+            .show(ui, show_win);
+
+        self.dev.win_contains_pointer = win.is_some_and(|win| win.response.contains_pointer());
+    }
+
+    fn error_win(&mut self, ui: &mut egui::Ui) {
+        egui::Window::new("Error")
+            .open(&mut self.open_error_win)
+            .auto_sized()
+            .show(ui, |ui| ui.label(self.error_msg.as_str()));
+    }
+
     #[hotpath::measure]
     fn central_panel_grid(&mut self, ui: &mut egui::Ui) {
         self.stream_textures_stepped();
@@ -5171,38 +5264,52 @@ impl<'a> MediaBrowser<'a> {
     }
 
     fn context_menu_manga(&mut self, viewport: egui::Rect, resp: &egui::Response) {
-        let close_behaviour = match resp.clicked_elsewhere() {
+        let close_behaviour = match resp.clicked_elsewhere() &&
+            cfg_select! { feature = "dev" => !self.dev.win_contains_pointer, _ => true }
+        {
             true => egui::PopupCloseBehavior::CloseOnClickOutside,
             false => egui::PopupCloseBehavior::IgnoreClicks
         };
 
         let menu = egui::Popup::context_menu(resp)
-            .close_behavior(close_behaviour)
-            .show(|ui| {
-                if let CursorVisibility::Hidden { .. } = self.manga.cursor_visibility {
-                    ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
+            .close_behavior(close_behaviour);
 
-                    self.manga.cursor_visibility = CursorVisibility::Visible;
-                }
+        #[cfg(feature = "dev")]
+        let menu = match self.dev.constrain_context_menu_pos.and(self.dev.manga_context_menu_pos) {
+            Some(pos) => menu.at_position(pos),
+            None => menu
+        };
 
-                ui.menu_button("Save", |ui| self.save_submenu_manga(ui));
+        let menu = menu.show(|ui| {
+            if let CursorVisibility::Hidden { .. } = self.manga.cursor_visibility {
+                ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
 
-                ui.separator();
+                self.manga.cursor_visibility = CursorVisibility::Visible;
+            }
 
-                ui.menu_button("Cursor", |ui| self.cursor_submenu_manga(ui));
-                ui.menu_button("Levels", |ui| self.levels_submenu_manga(ui));
-                ui.menu_button("Scale", |ui| self.scale_submenu_manga(ui, viewport));
+            ui.menu_button("Save", |ui| self.save_submenu_manga(ui));
 
-                ui.separator();
+            ui.separator();
 
-                self.display_submenu_common(ui);
-                self.misc_submenu_common(ui);
-                self.scroll_submenu_common(ui, Stage::Manga);
+            ui.menu_button("Cursor", |ui| self.cursor_submenu_manga(ui));
+            ui.menu_button("Levels", |ui| self.levels_submenu_manga(ui));
+            ui.menu_button("Scale", |ui| self.scale_submenu_manga(ui, viewport));
 
-                ui.separator();
+            ui.separator();
 
-                self.exit_button(ui);
-            });
+            self.display_submenu_common(ui);
+            self.misc_submenu_common(ui);
+            self.scroll_submenu_common(ui, Stage::Manga);
+
+            ui.separator();
+
+            self.exit_button(ui);
+        });
+
+        #[cfg(feature = "dev")]
+        if let Some(menu) = menu.as_ref() && self.dev.capture_context_menu_pos.take() {
+            self.dev.manga_context_menu_pos = Some(menu.response.rect.min);
+        }
 
         // Hide cursor on close
         if menu.is_none() &&
@@ -6074,7 +6181,7 @@ impl<'a> MediaBrowser<'a> {
     }
 
     fn grid_view(&mut self, ui: &mut egui::Ui) {
-        if requested_clear_selection(ui) && !egui::Popup::is_any_open(ui) {
+        if user_requested(ui, Request::ClearSelection) && !egui::Popup::is_any_open(ui) {
             self.clear_grid_entries_selection();
         }
 
@@ -6301,7 +6408,9 @@ impl<'a> MediaBrowser<'a> {
             false => (None, None)
         };
 
-        let close_behaviour = match cell_resp.clicked_elsewhere() {
+        let close_behaviour = match cell_resp.clicked_elsewhere() &&
+            cfg_select! { feature = "dev" => !self.dev.win_contains_pointer, _ => true }
+        {
             true => egui::PopupCloseBehavior::CloseOnClickOutside,
             false => egui::PopupCloseBehavior::IgnoreClicks
         };
@@ -6313,7 +6422,15 @@ impl<'a> MediaBrowser<'a> {
             .style(egui::containers::menu::menu_style)
             .gap(0.0)
             .open_memory(single_open_memory)
-            .close_behavior(close_behaviour)
+            .close_behavior(close_behaviour);
+
+        #[cfg(feature = "dev")]
+        let single_menu = match self.dev.constrain_context_menu_pos.and(self.dev.grid_context_menu_pos) {
+            Some(pos) => single_menu.at_position(pos),
+            None => single_menu
+        };
+
+        let single_menu = single_menu
             .show(|ui| {
                 self.grid_cell_image_submenu(ui);
                 self.grid_cell_sort_name_submenu(ui);
@@ -6323,6 +6440,11 @@ impl<'a> MediaBrowser<'a> {
 
                 self.common_grid_submenus(ui);
             });
+
+        #[cfg(feature = "dev")]
+        if let Some(menu) = single_menu.as_ref() && self.dev.capture_context_menu_pos.take() {
+            self.dev.grid_context_menu_pos = Some(menu.response.rect.min);
+        }
 
         let multi_id = ui.make_persistent_id("multi");
         let multi_menu = egui::Popup::new(multi_id, ui.ctx().clone(), egui::PopupAnchor::PointerFixed, cell_resp.layer_id)
@@ -6765,7 +6887,7 @@ impl<'a> MediaBrowser<'a> {
             self.details_cell_size
         );
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(image_rect), |ui| {
+        let image_scope = ui.scope_builder(egui::UiBuilder::new().max_rect(image_rect), |ui| {
             let details_state = image_info.map(|image_info| &mut image_info.states.details);
             let dir_name = self.grid_entries[self.details_grid_entry_i].stem.as_ref();
 
@@ -6818,7 +6940,7 @@ impl<'a> MediaBrowser<'a> {
                 });
         });
 
-        self.details_context_menu(&total_alloc_resp);
+        self.details_context_menu(&total_alloc_resp, image_scope.inner);
     }
 
     fn dir_entries(&mut self, ui: &mut egui::Ui) {
@@ -6920,29 +7042,44 @@ impl<'a> MediaBrowser<'a> {
         }
     }
 
-    fn details_context_menu(&mut self, total_alloc_resp: &egui::Response) {
-        let close_behaviour = match total_alloc_resp.secondary_clicked() {
-            true => egui::PopupCloseBehavior::IgnoreClicks,
-            false => egui::PopupCloseBehavior::CloseOnClickOutside
+    fn details_context_menu(&mut self, total_alloc_resp: &egui::Response, image_scope_resp: egui::Response) {
+        let close_behaviour = match total_alloc_resp.union(image_scope_resp).clicked() &&
+            cfg_select! { feature = "dev" => !self.dev.win_contains_pointer, _ => true }
+        {
+            true => egui::PopupCloseBehavior::CloseOnClickOutside,
+            false => egui::PopupCloseBehavior::IgnoreClicks
         };
 
-        egui::Popup::context_menu(total_alloc_resp)
-            .close_behavior(close_behaviour)
-            .show(|ui| {
-                ui.add_enabled_ui(!self.details_dir_entries.is_empty(), |ui| {
-                    ui.checkbox(&mut self.maintain_sample_rate, "Maintain sample rate");
-                    ui.add_enabled(self.enable_override_glsl_shaders_checkbox, egui::Checkbox::new(&mut self.override_glsl_shaders, "Override GLSL shaders"));
-                    ui.menu_button("Discord Rich Presence", |ui| self.discord_menu(ui));
-                });
+        let menu = egui::Popup::context_menu(total_alloc_resp)
+            .close_behavior(close_behaviour);
 
-                ui.separator();
+        #[cfg(feature = "dev")]
+        let menu = match self.dev.constrain_context_menu_pos.and(self.dev.details_context_menu_pos) {
+            Some(pos) => menu.at_position(pos),
+            None => menu
+        };
 
-                self.display_submenu_common(ui);
-
-                ui.separator();
-
-                self.exit_button(ui);
+        #[cfg_attr(not(feature = "dev"), allow(unused_variables))]
+        let menu = menu.show(|ui| {
+            ui.add_enabled_ui(!self.details_dir_entries.is_empty(), |ui| {
+                ui.checkbox(&mut self.maintain_sample_rate, "Maintain sample rate");
+                ui.add_enabled(self.enable_override_glsl_shaders_checkbox, egui::Checkbox::new(&mut self.override_glsl_shaders, "Override GLSL shaders"));
+                ui.menu_button("Discord Rich Presence", |ui| self.discord_menu(ui));
             });
+
+            ui.separator();
+
+            self.display_submenu_common(ui);
+
+            ui.separator();
+
+            self.exit_button(ui);
+        });
+
+        #[cfg(feature = "dev")]
+        if let Some(menu) = menu && self.dev.capture_context_menu_pos.take() {
+            self.dev.details_context_menu_pos = Some(menu.response.rect.min);
+        }
     }
 
     fn discord_menu(&mut self, ui: &mut egui::Ui) {

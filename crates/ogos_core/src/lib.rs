@@ -300,7 +300,8 @@ impl<'a, F: 'a> As_<'a, F> for F {
 }
 
 pub trait AsDisplay {
-    fn as_display(&self) -> Displayer<'_, Self> where Self: Sized;
+    fn as_display(&self) -> Displayer<'_, Self> where
+        Self: Sized;
 }
 impl<T> AsDisplay for T {
     fn as_display(&self) -> Displayer<'_, Self> {
@@ -350,8 +351,8 @@ pub trait ResultExt<T, E> {
 }
 
 impl<T, E> ResultExt<T, E> for Result<T, E> {
-    fn consume_or_else<F>(self, op: F)
-        where F: FnOnce(E)
+    fn consume_or_else<F>(self, op: F) where
+        F: FnOnce(E)
     {
         if let Err(err) = self {
             op(err);
