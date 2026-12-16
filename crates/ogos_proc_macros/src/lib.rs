@@ -1,3 +1,5 @@
+use ogos_core::*;
+
 use proc_macro2::*;
 use quote::*;
 use std::collections::{HashMap, HashSet};
@@ -68,7 +70,7 @@ impl Parse for LocalRels {
         }
 
         Ok(
-            LocalRels {
+            Self {
                 err_loc_ty,
                 loc_var_ty,
                 loc_var_changeling,
@@ -90,7 +92,7 @@ impl ToTokens for TransRels {
 
         for (into, froms) in self.rels.iter() {
             for from in froms.iter() {
-                let TransRels {
+                let Self {
                     err_loc_ty,
                     loc_var_ty,
                     ..
@@ -221,76 +223,90 @@ pub fn err_loc_sets(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 }
 
 const MACRO_SUPPORT_REGULAR_STRUCTS: &str = "Struct must be regular";
-const MACRO_SUPPORT_ANNOTATION_VALUE_FN_IDENT: &str = "Annotation value must be usable as a fn identifier";
-const MACRO_SUPPORT_ANNOTATION_FORM_NAME_VALUE: &str = "Annotation must be of the form 'field_visit = \"value\"'";
+const MACRO_SUPPORT_STRUCTS_ONLY: &str = "Only structs are supported";
+const MACRO_SUPPORT_ANNOTATION_FORM_NAME_VALUE: &str = "Annotation must be of the form 'name = \"value\"'";
+
+#[proc_macro_derive(FieldCount)]
+pub fn field_count(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+
+    invoke!(-> Result<_> {
+        let struct_ident = &input.ident;
+        let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
+
+        let field_count = match &input.data {
+            Data::Struct(struct_data) => struct_data.fields.len(),
+            _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_STRUCTS_ONLY))
+        };
+
+        Ok(quote! {
+            impl #impl_generics #struct_ident #ty_generics {
+                pub const FIELD_COUNT: usize = #field_count;
+            }
+        })
+    })
+    .unwrap_or_else(Error::into_compile_error)
+    .into()
+}
 
 #[proc_macro_derive(FieldIter, attributes(field_iter))]
 pub fn field_iter(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
 
-    let struct_ident = &input.ident;
-    let elided_lifetimes = input.generics.lifetimes().next().map(|_| quote! { <'_> });
+    invoke!(-> Result<_> {
+        let struct_ident = &input.ident;
+        let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
 
-    let mut annotated_fields = match &input.data {
-        Data::Struct(data_struct) => match &data_struct.fields {
-            Fields::Named(fields) => fields.named.iter()
-                .filter(|field|
-                    field.attrs.iter().any(|attr| attr.path().get_ident().is_some_and(|ident| ident == "field_iter")))
-                .peekable(),
-            _ => panic!("{MACRO_SUPPORT_REGULAR_STRUCTS}")
-        },
-        _ => panic!("{MACRO_SUPPORT_REGULAR_STRUCTS}")
-    };
-    let (
-        iter_item_ty,
-        iterable_field_idents
-    ) : (
-        _,
-        [Box<dyn Iterator<Item = _>>; _]
-    ) = match annotated_fields.peek() {
-        Some(_) => {
-            let ty = &annotated_fields.peek().unwrap().ty;
-            let iterable_field_idents_1 = Box::new(annotated_fields.map(|field| &field.ident));
-            let iterable_field_idents_2 = Box::new(iterable_field_idents_1.as_ref().clone());
-
-            (ty, [iterable_field_idents_1, iterable_field_idents_2])
-        },
-        None => match &input.data {
-            Data::Struct(data_struct) => match &data_struct.fields {
-                Fields::Named(fields) => {
-                    let ty = &fields.named[0].ty;
-                    let iterable_field_idents_1 = Box::new(fields.named.iter().map(|field| &field.ident));
-                    let iterable_field_idents_2 = Box::new(iterable_field_idents_1.as_ref().clone());
-
-                    (ty, [iterable_field_idents_1, iterable_field_idents_2])
-                },
-                _ => panic!("{MACRO_SUPPORT_REGULAR_STRUCTS}")
+        let fields = match &input.data {
+            Data::Struct(struct_data) => match &struct_data.fields {
+                Fields::Named(named_fields) => named_fields,
+                _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_REGULAR_STRUCTS))
             },
-            _ => panic!("{MACRO_SUPPORT_REGULAR_STRUCTS}")
-        }
-    };
-    let [
-        iterable_field_idents_1,
-        iterable_field_idents_2
-    ] = iterable_field_idents;
+            _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_STRUCTS_ONLY))
+        };
 
-    quote! {
-        impl #struct_ident #elided_lifetimes {
-            pub fn iter(&self) -> impl Iterator<Item = &#iter_item_ty> {
-                [
-                    #(&self.#iterable_field_idents_1),*
-                ]
-                .into_iter()
-            }
+        let valid_fields = fields.named.iter()
+            .filter(|field| field.attrs.iter().any(|attr| attr.path().get_ident().is_some_and(|ident| ident == "field_iter")))
+            .collect::<Vec<_>>();
+        shadow!(valid_fields if valid_fields.is_empty() => fields.named.iter().collect::<Vec<_>>());
 
-            pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut #iter_item_ty> {
-                [
-                    #(&mut self.#iterable_field_idents_2),*
-                ]
-                .into_iter()
+        let field_ty = &valid_fields[0].ty;
+        let field_count = valid_fields.len();
+        let field_idents = valid_fields.iter().map(|field| &field.ident).collect::<Vec<_>>();
+
+        Ok(quote! {
+            impl #impl_generics #struct_ident #ty_generics {
+                pub const FIELD_COUNT: usize = #field_count;
+
+                pub fn fields(&self) -> Arr<&#field_ty, #field_count> {
+                    Arr([
+                        #(&self.#field_idents),*
+                    ])
+                }
+
+                pub fn fields_mut(&mut self) -> Arr<&mut #field_ty, #field_count> {
+                    Arr([
+                        #(&mut self.#field_idents),*
+                    ])
+                }
+
+                pub fn iter(&self) -> impl Iterator<Item = &#field_ty> {
+                    [
+                        #(&self.#field_idents),*
+                    ]
+                    .into_iter()
+                }
+
+                pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut #field_ty> {
+                    [
+                        #(&mut self.#field_idents),*
+                    ]
+                    .into_iter()
+                }
             }
-        }
-    }
+        })
+    })
+    .unwrap_or_else(Error::into_compile_error)
     .into()
 }
 
@@ -298,62 +314,65 @@ pub fn field_iter(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn field_visit(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
 
-    let struct_ident = &input.ident;
-    let elided_lifetimes = input.generics.lifetimes().next().map(|_| quote! { <'_> });
+    invoke!(-> Result<_> {
+        let struct_ident = &input.ident;
+        let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
 
-    let mut annotated_field_idents: HashMap<Ident, (Vec<&Ident>, HashSet<&Type>)> = HashMap::new();
+        let mut annotated_field_idents: HashMap<Ident, (Vec<&Ident>, HashSet<&Type>)> = HashMap::new();
 
-    match &input.data {
-        Data::Struct(data_struct) => match &data_struct.fields {
-            Fields::Named(fields) => for field in &fields.named {
-                for attr in field.attrs.iter()
-                    .filter(|attr| attr.path().get_ident().is_some_and(|ident| ident == "field_visit"))
-                {
-                    if let Meta::NameValue(nv) = &attr.meta &&
-                        let Expr::Lit(ExprLit { lit, .. }) = &nv.value &&
-                        let Lit::Str(lit_str) = lit
+        match &input.data {
+            Data::Struct(struct_data) => match &struct_data.fields {
+                Fields::Named(named_fields) => for field in &named_fields.named {
+                    for attr in field.attrs.iter()
+                        .filter(|attr| attr.path().get_ident().is_some_and(|ident| ident == "field_visit"))
                     {
-                        let method_name = lit_str.value();
-                        let method_ident = parse_str::<Ident>(&method_name).expect(MACRO_SUPPORT_ANNOTATION_VALUE_FN_IDENT);
-                        let field_ident = field.ident.as_ref().unwrap();
-                        let field_ty = &field.ty;
+                        if let Meta::NameValue(nv) = &attr.meta &&
+                            let Expr::Lit(ExprLit { lit, .. }) = &nv.value &&
+                            let Lit::Str(lit_str) = lit
+                        {
+                            let method_name = lit_str.value();
+                            let method_ident = parse_str::<Ident>(&method_name)?;
+                            let field_ident = field.ident.as_ref().unwrap();
+                            let field_ty = &field.ty;
 
-                        annotated_field_idents.entry(method_ident)
-                            .and_modify(|(field_idents, field_tys)| {
-                                field_idents.push(field_ident);
-                                field_tys.insert(field_ty);
-                            })
-                            .or_insert((
-                                vec![field_ident],
-                                HashSet::from([field_ty])
-                            ));
-                    } else {
-                        panic!("{MACRO_SUPPORT_ANNOTATION_FORM_NAME_VALUE}")
+                            annotated_field_idents.entry(method_ident)
+                                .and_modify(|(field_idents, field_tys)| {
+                                    field_idents.push(field_ident);
+                                    field_tys.insert(field_ty);
+                                })
+                                .or_insert((
+                                    vec![field_ident],
+                                    HashSet::from([field_ty])
+                                ));
+                        } else {
+                            return Err(Error::new_spanned(named_fields, MACRO_SUPPORT_ANNOTATION_FORM_NAME_VALUE))
+                        }
+                    }
+                },
+                _ => return Err(Error::new_spanned(&struct_data.fields, MACRO_SUPPORT_REGULAR_STRUCTS))
+            },
+            _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_STRUCTS_ONLY))
+        }
+
+        let method_impls_iter = annotated_field_idents.into_iter()
+            .map(|(method_ident, (field_idents, field_tys))| {
+                let field_tys = field_tys.iter();
+
+                quote! {
+                    fn #method_ident<V>(&mut self, mut visitor: V) where
+                        V: #(FieldVisitor<#field_tys>)+*
+                    {
+                        #(visitor.visit(&mut self.#field_idents);)*
                     }
                 }
-            },
-            _ => panic!("{MACRO_SUPPORT_REGULAR_STRUCTS}")
-        },
-        _ => panic!("{MACRO_SUPPORT_REGULAR_STRUCTS}")
-    }
+            });
 
-    let method_impls_iter = annotated_field_idents.into_iter()
-        .map(|(method_name, (field_idents, field_tys))| {
-            let field_tys = field_tys.iter();
-
-            quote! {
-                fn #method_name<V>(&mut self, mut visitor: V) where
-                    V: #(FieldVisitor<#field_tys>)+*
-                {
-                    #(visitor.visit(&mut self.#field_idents);)*
-                }
+        Ok(quote! {
+            impl #impl_generics #struct_ident #ty_generics {
+                #(#method_impls_iter)*
             }
-        });
-
-    quote! {
-        impl #struct_ident #elided_lifetimes {
-            #(#method_impls_iter)*
-        }
-    }
+        })
+    })
+    .unwrap_or_else(Error::into_compile_error)
     .into()
 }

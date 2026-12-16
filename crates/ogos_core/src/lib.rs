@@ -1,7 +1,9 @@
+use derive_more::*;
 use eframe::egui;
 use once_cell::sync::*;
 use serde::*;
 use std::{
+    array,
     borrow::*,
     fmt::{self, Display, Formatter},
     ops::*,
@@ -39,8 +41,22 @@ macro_rules! into {
     };
 }
 #[macro_export]
+macro_rules! invoke {
+    (-> $res:ty { $($body:tt)* }) => {
+        (|| -> $res {
+            $($body)*
+        })()
+    };
+
+    ($($body:tt)*) => {
+        (|| {
+            $($body)*
+        })()
+    };
+}
+#[macro_export]
 macro_rules! loan {
-    ($src:expr, $dst:ident => $body:expr) => {
+    ($src:expr, $dst:ident => $body:tt) => {
         let $dst = std::mem::take(&mut $src);
 
         $body
@@ -48,7 +64,7 @@ macro_rules! loan {
         $src = $dst;
     };
 
-    ($src:expr, mut $dst:ident => $body:expr) => {
+    ($src:expr, mut $dst:ident => $body:tt) => {
         let mut $dst = std::mem::take(&mut $src);
 
         $body
@@ -69,18 +85,80 @@ macro_rules! now {
     };
 }
 #[macro_export]
-macro_rules! invoke {
-    (-> $res:ty { $($token:tt)* }) => {
-        (|| -> $res {
-            $($token)*
-        })()
+macro_rules! shadow {
+    ($src:ident if $cond:expr => $dst:expr) => {
+        let $src = if $cond {
+            $dst
+        } else {
+            $src
+        };
     };
+}
 
-    ($($token:tt)*) => {
-        (|| {
-            $($token)*
-        })()
-    };
+#[repr(transparent)]
+#[derive(IntoIterator)]
+pub struct Arr<T, const N: usize>(pub [T; N]);
+impl<T, const N: usize> Arr<T, N> {
+    pub fn map<F, U>(self, f: F) -> Arr<U, N> where
+        F: FnMut(T) -> U
+    {
+        let inner = self.0.map(f);
+
+        Arr(inner)
+    }
+
+    pub fn zip<U>(self, other: Arr<U, N>) -> Arr<(T, U), N> {
+        let mut t_iter = self.0.into_iter();
+        let mut u_iter = other.0.into_iter();
+
+        let inner = array::from_fn(|_| {
+            (t_iter.next().unwrap(), u_iter.next().unwrap())
+        });
+
+        Arr(inner)
+    }
+
+    pub fn zip_ref<U>(self, other: &Arr<U, N>) -> Arr<(T, &U), N> {
+        let mut t_iter = self.0.into_iter();
+        let mut u_iter = other.0.iter();
+
+        let inner = array::from_fn(|_| {
+            (t_iter.next().unwrap(), u_iter.next().unwrap())
+        });
+
+        Arr(inner)
+    }
+}
+impl<T> Arr<T, 1> {
+    pub fn lone(&self) -> &T {
+        &self.0[0]
+    }
+}
+impl<T> Arr<T, 2> {
+    pub fn width(&self) -> &T {
+        &self.0[0]
+    }
+
+    pub fn height(&self) -> &T {
+        &self.0[1]
+    }
+}
+impl<T> Deref for Arr<T, 1> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0[0]
+    }
+}
+impl<T> From<&T> for &Arr<T, 1> {
+    fn from(value: &T) -> Self {
+        unsafe { // Self must be repr(transparent)
+            let src = value as *const T;
+            let dst = src.cast();
+
+            &*dst
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -120,7 +198,7 @@ impl From<winit::dpi::PhysicalSize<u32>> for Extent2d {
 }
 impl From<Extent2d> for RECT {
     fn from(value: Extent2d) -> Self {
-        RECT {
+        Self {
             left: 0,
             top: 0,
             right: value.width,
@@ -290,15 +368,6 @@ pub enum FileKind {
     Unknown
 }
 
-pub trait As_<'a, F: 'a> {
-    fn as_<T: From<&'a F>>(&'a self) -> T;
-}
-impl<'a, F: 'a> As_<'a, F> for F {
-    fn as_<T: From<&'a F>>(&'a self) -> T {
-        T::from(self)
-    }
-}
-
 pub trait AsDisplay {
     fn as_display(&self) -> Displayer<'_, Self> where
         Self: Sized;
@@ -342,6 +411,18 @@ impl RectExt for RECT {
 
     fn width(&self) -> i32 {
         self.right - self.left
+    }
+}
+
+pub trait RefInto<'a> {
+    fn ref_into<U>(&'a self) -> U where
+        U: From<&'a Self>;
+}
+impl<'a, T> RefInto<'a> for T {
+    fn ref_into<U>(&'a self) -> U where
+        U: From<&'a Self>
+    {
+        self.into()
     }
 }
 

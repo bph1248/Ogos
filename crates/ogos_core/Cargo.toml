@@ -9,6 +9,7 @@ version = { workspace = true }
 crate-type = ["lib"]
 
 [dependencies]
+derive_more = { workspace = true }
 eframe = { workspace = true }
 once_cell = { workspace = true }
 serde = { workspace = true }

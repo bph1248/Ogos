@@ -112,11 +112,11 @@ err_loc_sets! {
     Discord,
     Gui,
     Res1,
+    Res2 = { Res1 },
 
     DisplayMode = { Res2 },
     Games = { DisplayMode, Gui },
-    Mpv = { DisplayMode },
-    Res2 = { Res1 }
+    Mpv = { DisplayMode }
 }
 
 macro_rules! into {
@@ -469,39 +469,12 @@ impl NvApiOk for NvAPI_Status {
 pub trait Win32CoreOk<T> {
     fn win32_core_ok(self) -> windows::core::Result<T>;
 }
-impl Win32CoreOk<Self> for bool {
-    fn win32_core_ok(self) -> windows::core::Result<Self> {
-        if !self {
-            Err(unsafe { GetLastError() })?;
-        }
-
-        Ok(self)
-    }
-}
-impl Win32CoreOk<Self> for HANDLE {
-    fn win32_core_ok(self) -> windows::core::Result<Self> {
-        if self.is_invalid() {
-            Err(unsafe { GetLastError() })?;
-        }
-
-        Ok(self)
-    }
-}
-impl Win32CoreOk<Self> for WAIT_EVENT {
-    fn win32_core_ok(self) -> windows::core::Result<Self> {
-        if self.0 == WAIT_FAILED {
-            Err(unsafe { GetLastError() })?;
-        }
-
-        Ok(self)
-    }
-}
-macro_rules! impl_Win32CoreOk {
-    (if self == 0 = { $($ty:ty),+ }) => {
+macro_rules! impl_win32_core_ok {
+    (if |$val:ident| $cond:expr => { $($ty:ty),+ }) => {
         $(
             impl Win32CoreOk<Self> for $ty {
                 fn win32_core_ok(self) -> windows::core::Result<Self> {
-                    if self == 0 {
+                    if (|$val: &$ty| $cond)(&self) {
                         Err(unsafe { GetLastError() })?;
                     }
 
@@ -511,7 +484,10 @@ macro_rules! impl_Win32CoreOk {
         )+
     };
 }
-impl_Win32CoreOk!(if self == 0 = { i32, u16, u32, usize });
+impl_win32_core_ok!(if |val| !val => { bool });
+impl_win32_core_ok!(if |val| *val == 0 => { i32, u16, u32, usize });
+impl_win32_core_ok!(if |val| val.is_invalid() => { HANDLE });
+impl_win32_core_ok!(if |val| val.0 == WAIT_FAILED => { WAIT_EVENT });
 
 pub trait Win32ErrorOk<T> {
     fn win32_err_ok(self) -> windows::core::Result<()>;
