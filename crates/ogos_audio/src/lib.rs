@@ -7,7 +7,8 @@ use log::*;
 use std::{
     fmt::{self, *},
     fs,
-    process::*
+    process::*,
+    str::*
 };
 use windows_061::{
     core::*,
@@ -50,10 +51,10 @@ impl From<Hz> for u32 {
         }
     }
 }
-impl TryFrom<&str> for Hz {
-    type Error = ErrVar;
+impl FromStr for Hz {
+    type Err = ErrVar;
 
-    fn try_from(value: &str) -> ResVar<Self> {
+    fn from_str(value: &str) -> ResVar<Self> {
         Ok(match value {
             "44100" => Self::N44100,
             "48000" => Self::N48000,
@@ -84,7 +85,7 @@ impl<T> HzExt for T where
     T: AsRef<str>
 {
     fn try_as_hz(&self) -> ResVar<Hz> {
-        Hz::try_from(self.as_ref())
+        Hz::from_str(self.as_ref())
     }
 }
 

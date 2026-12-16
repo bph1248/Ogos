@@ -2,6 +2,7 @@ use super::*;
 use ogos_mki::*;
 
 use const_format::*;
+use std::str::*;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -303,10 +304,10 @@ impl BindVar {
         Err(ErrVar::InvalidHotkeyPrefix { key: self.as_str() })
     }
 }
-impl TryFrom<&str> for BindVar {
-    type Error = ErrVar;
+impl FromStr for BindVar {
+    type Err = ErrVar;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Ok(match value {
             "-" => Self::Minus,
             "=" => Self::Equal,
@@ -334,7 +335,7 @@ impl<'a> TryFrom<BindRepr<'a>> for BindVar {
         match value {
             BindRepr::Enum(raw) => Ok(raw.into()),
             BindRepr::Num(n) => n.try_into(),
-            BindRepr::Str(s) => s.try_into()
+            BindRepr::Str(s) => Self::from_str(s)
         }
     }
 }
