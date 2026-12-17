@@ -26,6 +26,39 @@ use windows::Win32::System::Threading::*;
 const MAINTAIN_SAMPLE_RATE_GUARD_FILE_NAME: &str = "maintain_sample_rate.guard";
 const NA_STR: &str = "<n/a>";
 
+fn deserialize_side_data_list<'de, D>(deserializer: D) -> Result<Option<SideData>, D::Error> where
+    D: Deserializer<'de>
+{
+    struct SideDataListVisitor;
+
+    impl<'de> Visitor<'de> for SideDataListVisitor {
+        type Value = Option<SideData>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("side_data_list")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error> where
+            A: SeqAccess<'de>
+        {
+            let mut side_data = None;
+            loop {
+                match seq.next_element::<SideData>() {
+                    Ok(Some(s @ SideData::DolbyVision)) => _ = side_data.get_or_insert(s),
+                    Ok(None) => break,
+                    _ => continue
+                }
+            }
+
+            Ok(side_data)
+        }
+    }
+
+    let side_data = deserializer.deserialize_seq(SideDataListVisitor)?;
+
+    Ok(side_data)
+}
+
 fn deserialize_streams<'de, D>(deserializer: D) -> Result<Streams, D::Error> where
     D: Deserializer<'de>
 {
@@ -44,11 +77,11 @@ fn deserialize_streams<'de, D>(deserializer: D) -> Result<Streams, D::Error> whe
             let mut video_stream = None;
             let mut audio_stream = None;
             loop {
-                match seq.next_element::<Stream>() {
-                    Ok(Some(Stream::Video(v))) if video_stream.is_none() => video_stream = Some(v),
-                    Ok(Some(Stream::Audio(a))) if audio_stream.is_none() => audio_stream = Some(a),
+                match seq.next_element::<StreamKind>() {
+                    Ok(Some(StreamKind::Video(v))) => _ = video_stream.get_or_insert(v),
+                    Ok(Some(StreamKind::Audio(a))) => _ = audio_stream.get_or_insert(a),
                     Ok(None) => break,
-                    _ => ()
+                    _ => continue
                 }
             }
 
@@ -61,17 +94,16 @@ fn deserialize_streams<'de, D>(deserializer: D) -> Result<Streams, D::Error> whe
         }
     }
 
-    let streams = deserializer.deserialize_seq(StreamsVisitor {})?;
+    let streams = deserializer.deserialize_seq(StreamsVisitor)?;
 
     Ok(streams)
 }
 
-fn color_transfer() -> String { "bt.709".into() }
-
 #[derive(Clone, Default, Deserialize)]
 struct VideoStream {
-    #[serde(default = "color_transfer")]
-    color_transfer: String
+    color_transfer: Option<String>,
+    #[serde(rename = "side_data_list", deserialize_with = "deserialize_side_data_list")]
+    side_data: Option<SideData>
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -91,9 +123,16 @@ struct Ffprobe {
     streams: Streams
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(tag = "side_data_type")]
+enum SideData {
+    #[serde(rename = "DOVI configuration record")]
+    DolbyVision
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase", tag = "codec_type")]
-enum Stream {
+enum StreamKind {
     Video(VideoStream),
     Audio(AudioStream)
 }
@@ -187,10 +226,6 @@ pub fn launch_mpv(vid_path: &Path, maintain_sample_rate: MaintainSampleRate, ove
         };
         info!("{}: sample rate: {}", module_path!(), vid_sample_rate);
 
-        // Color transfer
-        let vid_color_transfer = &ffprobe.streams.video.color_transfer;
-        info!("{}: color transfer: {}", module_path!(), vid_color_transfer);
-
         // GLSL shaders
         if override_glsl_shaders && let Some(glsl_shaders) = mpv_config.override_glsl_shaders.as_ref() {
             cmd.arg(MpvArg::GlslShaders(glsl_shaders).to_arg_string());
@@ -202,12 +237,16 @@ pub fn launch_mpv(vid_path: &Path, maintain_sample_rate: MaintainSampleRate, ove
         let (
             profile_arg,
             set_display_mode_op
-        ) = match vid_color_transfer.as_str() {
-            "smpte2084" | "arib-std-b67" => (
+        ) = if
+            matches!(ffprobe.streams.video.color_transfer.as_deref(), Some("smpte2084" | "arib-std-b67")) |
+            matches!(ffprobe.streams.video.side_data, Some(SideData::DolbyVision))
+        {
+            (
                 MpvArg::Profile(mpv_config.hdr_profile).to_arg_string(),
                 SetDisplayModeOp::Set(DisplayMode::Hdr)
-            ),
-            _ => (
+            )
+        } else {
+            (
                 MpvArg::Profile(mpv_config.sdr_profile).to_arg_string(),
                 SetDisplayModeOp::Set(DisplayMode::Sdr)
             )
