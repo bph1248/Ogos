@@ -49,6 +49,9 @@ zip = { workspace = true }
 zune-jpeg = { workspace = true }
 zune-png = { workspace = true }
 
+[lints]
+workspace = true
+
 [features]
 hotpath = ["hotpath/hotpath"]
 hotpath-alloc = ["hotpath/hotpath-alloc"]

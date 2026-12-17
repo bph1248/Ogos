@@ -273,11 +273,11 @@ pub struct Extent2dF {
     pub height: f32
 }
 impl Extent2dF {
-    fn aspect_ratio_v(&self) -> f32 {
+    fn aspect_ratio_v(self) -> f32 {
         self.height / self.width
     }
 
-    fn orientation(&self) -> Orientation {
+    fn orientation(self) -> Orientation {
         let aspect_ratio_v = self.height / self.width;
 
         aspect_ratio_v.into()
@@ -1191,6 +1191,7 @@ struct ShouldScale {
     details: bool
 }
 impl ShouldScale {
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     fn is_false(&self) -> bool {
         !self.grid  && !self.details
     }
@@ -1360,7 +1361,7 @@ impl SpringDamperScroller {
         self.pos = 0.;
         self.vel = 0.;
         self.equilibrium_pos = 0.;
-        self.delta = 0.
+        self.delta = 0.;
     }
 
     fn update_bounce(&mut self, bounce: f32) {
@@ -2613,7 +2614,7 @@ fn hephaestus(ctx: egui::Context, wgpu: egui_wgpu::RenderState, port: mpmc::Rece
 
                 if last_write {
                     if let Some(tex_ready) = tex_ready.as_ref() {
-                        tex_ready.signal()
+                        tex_ready.signal();
                     }
 
                     captive_ = None;
@@ -2640,6 +2641,12 @@ fn thanatos(wgpu: egui_wgpu::RenderState, port: mpmc::Receiver<Soul>) {
 
 fn enter_pressed(ui: &mut egui::Ui) -> bool {
     ui.input(|state| state.key_pressed(egui::Key::Enter))
+}
+
+fn exit_button(ui: &mut egui::Ui) {
+    if ui.button("Exit").clicked() {
+        ui.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
 }
 
 fn get_dt(ui: &mut egui::Ui, window: &Arc<Window>) -> f32 {
@@ -3058,6 +3065,11 @@ fn ferry_scaled_image(info: FerryScaledImageInfo) -> Res1<()> {
 }
 
 fn ferry_images(info: FerryImagesInfo) {
+    fn handle_err<const ID: u32>(error_sx: mpmc::Sender<String>, err: ErrLoc<ID>) {
+        let msg = format!("failed to ferry image: {}", err);
+        send_log_err_msg(&error_sx, msg);
+    }
+
     let FerryImagesInfo {
         ctx,
         thread_pool,
@@ -3070,11 +3082,6 @@ fn ferry_images(info: FerryImagesInfo) {
         ferry_image_infos,
         error_sx
     } = info;
-
-    fn handle_err<const ID: u32>(error_sx: mpmc::Sender<String>, err: ErrLoc<ID>) {
-        let msg = format!("failed to ferry image: {}", err);
-        send_log_err_msg(&error_sx, msg);
-    }
 
     for info in ferry_image_infos {
         let FerryImageInfo {
@@ -3118,7 +3125,7 @@ fn ferry_images(info: FerryImagesInfo) {
                             tex_ready,
                             error_sx: error_sx_1.clone()
                         };
-                        ferry_base_image(ferry_base_image_info)?
+                        ferry_base_image(ferry_base_image_info)?;
                     },
                     ImageOpSync::Load { scaled_lock, scaled_ready, cancel } => {
                         let ferry_scaled_image_info = FerryScaledImageInfo {
@@ -3449,7 +3456,7 @@ fn open_media(path: PathBuf, file_kind: FileKind, maintain_sample_rate: bool, ov
 
 fn populate_grid_view(view: &mut Vec<usize>, entries: &[GridEntryInfo], set: &BTreeSet<usize>) {
     view.clear();
-    view.extend(set.iter().cloned());
+    view.extend(set.iter().copied());
     sort_grid_view(view, entries);
 }
 
@@ -3469,7 +3476,7 @@ fn reap_tex(image_info: &mut ImageInfo, to_thanatos: &mpmc::Sender<Soul>) {
     };
     let old_image_states = mem::replace(&mut image_info.states, new_image_states);
 
-    for image_state in old_image_states.into_iter() {
+    for image_state in old_image_states {
         if let ImageState::Ready { tex_id, .. } = image_state {
             to_thanatos.send(Soul::TexId(tex_id)).unwrap();
         }
@@ -3719,7 +3726,7 @@ struct MediaBrowser<'a> {
     #[cfg(feature = "dev")]
     dev: Dev
 }
-impl<'a> eframe::App for MediaBrowser<'a> {
+impl eframe::App for MediaBrowser<'_> {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         DARK_GRAY.to_normalized_gamma_f32()
     }
@@ -3762,7 +3769,7 @@ impl<'a> eframe::App for MediaBrowser<'a> {
                             self.reset_grid_view(ui);
                         }
 
-                        self.central_panel_grid(ui)
+                        self.central_panel_grid(ui);
                     },
                     ViewKind::Details => {
                         if user_requested(ui, Request::GoBack) && !self.pop_dir() {
@@ -3963,7 +3970,7 @@ impl<'a> eframe::App for MediaBrowser<'a> {
         serde_json::to_writer_pretty(cache_file, &self.cache).unwrap();
     }
 }
-impl<'a> MediaBrowser<'a> {
+impl MediaBrowser<'_> {
     fn new(info: MediaBrowserInfo) -> Res<Self> {
         let MediaBrowserInfo { ctx, wgpu, window, window_inner_extent, image_dirs, cache_path, mut cache } = info;
 
@@ -3973,7 +3980,7 @@ impl<'a> MediaBrowser<'a> {
 
         let discord_app_ids = config.discord.app_ids.clone();
         let discord_display_kind = config.discord.display_kind;
-        let enable_override_glsl_shaders_checkbox = config.mpv.as_ref().map(|mpv_config| mpv_config.override_glsl_shaders.is_some()).unwrap_or(false);
+        let enable_override_glsl_shaders_checkbox = config.mpv.as_ref().is_some_and(|mpv_config| mpv_config.override_glsl_shaders.is_some());
 
         let (high_priority_sx, high_priority_rx) = mpmc::unbounded();
         let (low_priority_sx, low_priority_rx) = mpmc::unbounded();
@@ -4065,7 +4072,7 @@ impl<'a> MediaBrowser<'a> {
         );
 
         let (error_sx, error_rx) = mpmc::unbounded();
-        let error_msg = "".to_string();
+        let error_msg = String::new();
 
         let mut tags = cache.tags.iter()
             .map(|tag| (tag.clone(), default!())) // Clone these - cache entries need to reference them later
@@ -4594,7 +4601,7 @@ impl<'a> MediaBrowser<'a> {
             };
             let old_image_states = mem::replace(&mut image_info.states, new_image_states);
 
-            for image_state in old_image_states.into_iter() {
+            for image_state in old_image_states {
                 if let ImageState::Ready { tex_id, .. } = image_state {
                     self.to_thanatos.send(Soul::TexId(tex_id)).unwrap();
                 }
@@ -4618,7 +4625,7 @@ impl<'a> MediaBrowser<'a> {
             };
             let old_image_states = mem::replace(&mut image_info.states, new_image_states);
 
-            for image_state in old_image_states.into_iter() {
+            for image_state in old_image_states {
                 if let ImageState::Ready { tex_id, .. } = image_state {
                     self.to_thanatos.send(Soul::TexId(tex_id)).unwrap();
                 }
@@ -4639,8 +4646,8 @@ impl<'a> MediaBrowser<'a> {
         self.residence = 0..resident_cell_count;
 
         ResetResidence {
-            visible_cell_count,
-            row_cell_count
+            row_cell_count,
+            visible_cell_count
         }
     }
 
@@ -5357,7 +5364,7 @@ impl<'a> MediaBrowser<'a> {
             self.stream_manga(ui, self.manga.scale_pc != 100. && matches!(self.manga.filter, FilterAccel::Cpu(_)));
         }
 
-        if self.manga.poll_ready.as_ref().is_some_and(|poll_ready| poll_ready.is_ready()) {
+        if self.manga.poll_ready.as_ref().is_some_and(PollGroup::is_ready) {
             self.animation.target = true;
             self.manga.poll_ready = None;
         }
@@ -5445,7 +5452,7 @@ impl<'a> MediaBrowser<'a> {
 
             ui.separator();
 
-            self.exit_button(ui);
+            exit_button(ui);
         });
 
         match menu.as_ref() {
@@ -5711,7 +5718,7 @@ impl<'a> MediaBrowser<'a> {
 
         ui.separator();
 
-        self.exit_button(ui);
+        exit_button(ui);
     }
 
     fn display_submenu_common(&mut self, ui: &mut egui::Ui) {
@@ -6134,15 +6141,9 @@ impl<'a> MediaBrowser<'a> {
         });
     }
 
-    fn exit_button(&self, ui: &mut egui::Ui) {
-        if ui.button("Exit").clicked() {
-            ui.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-
     fn tag_win(&mut self, ui: &mut egui::Ui) {
         if let Some(PendingTagOp { tag, op }) = self.tag_win_button_pending_tag_op.take() {
-            let tag_is_active = self.active_tag.as_ref().map(|active_tag| active_tag == &tag).unwrap_or(false);
+            let tag_is_active = self.active_tag.as_ref().is_some_and(|active_tag| active_tag == &tag);
 
             match op {
                 TagOp::Rename => {
@@ -6287,12 +6288,12 @@ impl<'a> MediaBrowser<'a> {
                         tag_rename_edit_resp.request_focus();
 
                         if tag_rename_edit_resp.lost_focus() && enter_pressed(ui) {
-                            if !self.tag_win_rename_edit.is_empty() {
+                            if self.tag_win_rename_edit.is_empty() {
+                                tag_rename_edit_resp.request_focus();
+                            } else {
                                 self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Rename });
 
                                 ui.close();
-                            } else {
-                                tag_rename_edit_resp.request_focus();
                             }
                         }
 
@@ -6462,7 +6463,7 @@ impl<'a> MediaBrowser<'a> {
                     while row.col_index() < row_cell_count && self.grid_view_i < max_cell_count {
                         row.col(|ui| self.grid_cell(ui));
 
-                        self.grid_view_i += 1
+                        self.grid_view_i += 1;
                     }
                 });
             });
@@ -6523,7 +6524,7 @@ impl<'a> MediaBrowser<'a> {
         if self.grid_entries_selection.contains(&self.grid_entry_i) ||
             ui.rect_contains_pointer(cell_resp.rect) && self.grid_entries_selection.is_empty() // Hover
         {
-            self.grid_cell_strokes.push(cell_resp.rect)
+            self.grid_cell_strokes.push(cell_resp.rect);
         }
     }
 
@@ -6941,7 +6942,7 @@ impl<'a> MediaBrowser<'a> {
                     self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Remove });
                 }
 
-                let tag_is_active = self.active_tag.as_ref().map(|active_tag| active_tag == tag).unwrap_or(false);
+                let tag_is_active = self.active_tag.as_ref().is_some_and(|active_tag| active_tag == tag);
                 if tag_is_active {
                     self.grid_view_pending_op = match set.is_empty() {
                         true => Some(GridViewOp::Reset),
@@ -6999,7 +7000,7 @@ impl<'a> MediaBrowser<'a> {
                         self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Remove });
                     }
 
-                    let tag_is_active = self.active_tag.as_ref().map(|active_tag| active_tag == &tag).unwrap_or(false);
+                    let tag_is_active = self.active_tag.as_ref().is_some_and(|active_tag| active_tag == &tag);
                     if tag_is_active {
                         self.grid_view_pending_op = match set.is_empty() {
                             true => Some(GridViewOp::Reset),
@@ -7223,7 +7224,7 @@ impl<'a> MediaBrowser<'a> {
 
             ui.separator();
 
-            self.exit_button(ui);
+            exit_button(ui);
         });
 
         #[cfg(feature = "dev")]
@@ -7247,13 +7248,13 @@ impl<'a> MediaBrowser<'a> {
 
             if ui.add_enabled(self.discord_app_ids.tv.is_some(), egui::RadioButton::new(self.discord_watching == Watching::TV, "TV")).clicked() {
                 self.discord_watching = Watching::TV;
-            };
+            }
             if ui.add_enabled(self.discord_app_ids.movies.is_some(), egui::RadioButton::new(self.discord_watching == Watching::Movie, "Movie")).clicked() {
                 self.discord_watching = Watching::Movie;
-            };
+            }
             if ui.add_enabled(self.discord_app_ids.words.is_some(), egui::RadioButton::new(self.discord_watching == Watching::Words, "Words")).clicked() {
                 self.discord_watching = Watching::Words;
-            };
+            }
         });
 
         ui.shrink_width_to_current();
