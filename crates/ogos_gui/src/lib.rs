@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use ogos_common::*;
 use ogos_config as config;
 use config::*;
