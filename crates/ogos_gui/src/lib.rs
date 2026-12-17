@@ -818,7 +818,7 @@ impl<T> Deref for LateInit<T> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, FieldVisit)]
 struct Manga {
     archive: LateInit<zip::ZipArchive<io::BufReader<fs::File>>>,
     archive_path: LateInit<Arc<PathBuf>>,
@@ -838,8 +838,11 @@ struct Manga {
     scroll_offset: egui::Vec2,
     scroll_offset_y_anchor: Option<f32>,
     go_to_scroll_offset_y: Option<f32>,
+    #[field_visit = "visit_context_menu_text_edits"]
     ease_in_out_scroller: EaseInOutScroller,
+    #[field_visit = "visit_context_menu_text_edits"]
     spring_damper_scroller: SpringDamperScroller,
+    #[field_visit = "visit_context_menu_text_edits"]
     auto_scroller: SpringDamperScroller,
     enable_auto_scroll: bool,
     auto_scroll_vel: f32,
@@ -5443,17 +5446,25 @@ impl<'a> MediaBrowser<'a> {
             self.exit_button(ui);
         });
 
-        #[cfg(feature = "dev")]
-        if let Some(menu) = menu.as_ref() && self.dev.capture_context_menu_pos.take() {
-            self.dev.manga_context_menu_pos = Some(menu.response.rect.min);
-        }
+        match menu.as_ref() {
+            #[cfg_attr(not(feature = "dev"), allow(unused_variables))]
+            Some(menu) => {
+                if !self.manga.context_menu_open {
+                    self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
+                    self.manga.visit_context_menu_text_edits(ClearingVisitor);
+                }
 
-        // Hide cursor on close
-        if menu.is_none() &&
-            self.manga.context_menu_open &&
-            self.manga.should_hide_cursor
-        {
-            self.manga.hide_cursor_anchor = Some(now!());
+                #[cfg(feature = "dev")]
+                if self.dev.capture_context_menu_pos.take() {
+                    self.dev.manga_context_menu_pos = Some(menu.response.rect.min);
+                }
+            }
+            None => {
+                // Hide cursor on close
+                if self.manga.context_menu_open && self.manga.should_hide_cursor {
+                    self.manga.hide_cursor_anchor = Some(now!());
+                }
+            }
         }
 
         self.manga.context_menu_open = menu.is_some();
