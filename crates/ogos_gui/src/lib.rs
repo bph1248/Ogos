@@ -9,7 +9,6 @@ use ogos_video as video;
 
 use bytemuck::*;
 use concat_string::*;
-use const_field_count::*;
 #[cfg(feature = "hotpath")]
 use const_format::*;
 use crossbeam::sync::*;
@@ -136,8 +135,7 @@ impl From<&AnimationInfo> for AnimationCache {
 
 struct AnimationInfo {
     dur: f32,
-    dur_edit: String,
-    dur_display: String,
+    dur_text: TextEditBufs,
     kind: AnimationKind,
     target: bool
 }
@@ -158,17 +156,16 @@ impl AnimationInfo {
         ui.animate_bool_with_time_and_easing("animate".into(), self.target, self.dur, self.kind.as_easing())
     }
 }
-impl ClearableTextEdits for AnimationInfo {
+impl ClearTextEdits for AnimationInfo {
     fn clear_text_edits(&mut self) {
-        self.dur_edit.clear();
+        self.dur_text.edit.clear();
     }
 }
 impl From<AnimationCache> for AnimationInfo {
     fn from(value: AnimationCache) -> Self {
         Self {
             dur: value.dur,
-            dur_edit: default!(),
-            dur_display: default!(),
+            dur_text: default!(),
             kind: value.kind,
             target: true
         }
@@ -235,7 +232,7 @@ struct CacheEntryInfo {
 
 struct ClearingVisitor;
 impl<T> FieldVisitor<T> for ClearingVisitor where
-    T: ClearableTextEdits
+    T: ClearTextEdits
 {
     fn visit(&mut self, field: &mut T) {
         field.clear_text_edits();
@@ -268,7 +265,7 @@ struct DirEntryInfo {
     file_kind: FileKind
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, FieldIter, PartialEq, Serialize)]
 pub struct Extent2dF {
     pub width: f32,
     pub height: f32
@@ -332,6 +329,14 @@ impl From<egui::Vec2> for Extent2dF {
         }
     }
 }
+impl From<&mut egui::Vec2> for Extent2dF {
+    fn from(value: &mut egui::Vec2) -> Self {
+        Self {
+            width: value.x,
+            height: value.y
+        }
+    }
+}
 impl From<&wgpu::Texture> for Extent2dF {
     fn from(value: &wgpu::Texture) -> Self {
         Self {
@@ -355,7 +360,7 @@ impl From<Extent2dF> for [f32; 2] {
 }
 impl From<Extent2dF> for Extent2dU {
     fn from(value: Extent2dF) -> Self {
-        Extent2dU {
+        Self {
             width: value.width as u32,
             height: value.height as u32
         }
@@ -378,7 +383,32 @@ struct Extent2dText {
     width: TextEditBufs,
     height: TextEditBufs
 }
-impl ClearableTextEdits for Extent2dText {
+impl Extent2dText {
+    fn add_text_edits(&mut self, ui: &mut egui::Ui, hint: Extent2dF) -> Arr<egui::Response, { Self::FIELD_COUNT }> {
+        self.fields_mut().zip(hint.fields())
+            .map(|(bufs, dim)| {
+                bufs.display.clear();
+                write!(bufs.display, "{}", dim).unwrap();
+
+                let text_edit = egui::TextEdit::singleline(&mut bufs.edit)
+                    .hint_text(&bufs.display)
+                    .char_limit(DIM_EDIT_CHAR_LIMIT)
+                    .desired_width(DIM_EDIT_DESIRED_WIDTH);
+
+                ui.add_enabled(!bufs.disabled, text_edit)
+            })
+    }
+}
+impl CheckReify<'_, { Self::FIELD_COUNT }> for Extent2dText {
+    fn check_reify(&mut self, ui: &mut egui::Ui, responses: &Arr<egui::Response, { Self::FIELD_COUNT }>) {
+        for (dim, response) in self.fields_mut().zip_ref(responses) {
+            if response.double_clicked() && dim.is_hinting() {
+                dim.reify(ui, response.id);
+            }
+        }
+    }
+}
+impl ClearTextEdits for Extent2dText {
     fn clear_text_edits(&mut self) {
         for dim in self.iter_mut() {
             dim.edit.clear();
@@ -537,7 +567,7 @@ struct ImageDirs {
     details: PathBuf
 }
 impl ImageDirs {
-    fn make_paths(&self, file_name: &Arc<str>) -> [PathBuf; ImageDirs::field_count()] {
+    fn make_paths(&self, file_name: &Arc<str>) -> [PathBuf; Self::FIELD_COUNT] {
         [
             self.base.join(file_name.as_ref()),
             self.grid.join(file_name.as_ref()).with_added_extension("webp"),
@@ -694,7 +724,7 @@ impl Iterator for ImageStatesIntoIter {
     type Item = ImageState;
 
     fn next(&mut self) -> Option<Self::Item> {
-        const END: usize = ImageStates::field_count();
+        const END: usize = ImageStates::FIELD_COUNT;
 
         let ret = match self.index {
             0 => self.grid.take(),
@@ -708,7 +738,7 @@ impl Iterator for ImageStatesIntoIter {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let rem = ImageStates::field_count() - self.index;
+        let rem = ImageStates::FIELD_COUNT - self.index;
 
         (rem, Some(rem))
     }
@@ -728,7 +758,7 @@ impl ImageSync {
     }
 }
 
-#[derive(Default, FieldCount, FieldIter)]
+#[derive(Default, FieldIter)]
 struct ImageSyncs {
     base: ImageSync,
     grid: ImageSync,
@@ -867,7 +897,7 @@ impl Manga {
             stop_kinesis: self.stop_kinesis
         };
 
-        Manga::new(manga_info)
+        Self::new(manga_info)
     }
 
     fn apply_preset(&mut self, preset: &Preset) {
@@ -1038,7 +1068,7 @@ struct PushConstants {
 
 struct RemoveImageFileInfo {
     file_name: Arc<str>,
-    file_locks: [Arc<Mutex<()>>; ImageSyncs::field_count()],
+    file_locks: [Arc<Mutex<()>>; ImageSyncs::FIELD_COUNT],
     cancel: GenerationIdCheck
 }
 
@@ -1164,20 +1194,18 @@ impl ShouldScale {
 #[derive(Default)]
 struct EaseInOutScroller {
     multiplier: f32,
-    multiplier_edit: String,
-    multiplier_display: String
+    multiplier_text: TextEditBufs
 }
-impl ClearableTextEdits for EaseInOutScroller {
+impl ClearTextEdits for EaseInOutScroller {
     fn clear_text_edits(&mut self) {
-        self.multiplier_edit.clear();
+        self.multiplier_text.edit.clear();
     }
 }
 impl From<EaseInOutScrollerCache> for EaseInOutScroller {
     fn from(value: EaseInOutScrollerCache) -> Self {
         Self {
             multiplier: value.multiplier,
-            multiplier_display: format!("{}", value.multiplier),
-            ..default!()
+            multiplier_text: TextEditBufs { display: format!("{}", value.multiplier), ..default!() }
         }
     }
 }
@@ -1227,14 +1255,11 @@ struct SpringDamperScroller {
 
     should_smooth: bool,
     #[field_visit = "visit_text_edits"]
-    multiplier_edit: String,
-    multiplier_display: String,
+    multiplier_text: TextEditBufs,
     #[field_visit = "visit_text_edits"]
-    stiffness_edit: String,
-    stiffness_display: String,
+    stiffness_text: TextEditBufs,
     #[field_visit = "visit_text_edits"]
-    bounce_edit: String,
-    bounce_display: String
+    bounce_text: TextEditBufs
 }
 impl SpringDamperScroller {
     fn step(&mut self, ui: &mut egui::Ui, dt: f32, delta: f32) {
@@ -1343,16 +1368,16 @@ impl SpringDamperScroller {
     }
 
     fn update_display(&mut self) {
-        self.multiplier_display.clear();
-        self.stiffness_display.clear();
-        self.bounce_display.clear();
+        self.multiplier_text.display.clear();
+        self.stiffness_text.display.clear();
+        self.bounce_text.display.clear();
 
-        write!(self.multiplier_display, "{:.2}", self.multiplier).unwrap();
-        write!(self.stiffness_display, "{}", self.angular_frequency).unwrap();
-        write!(self.bounce_display, "{:.2}", self.damping_ratio.recip()).unwrap();
+        write!(self.multiplier_text.display, "{:.2}", self.multiplier).unwrap();
+        write!(self.stiffness_text.display, "{}", self.angular_frequency).unwrap();
+        write!(self.bounce_text.display, "{:.2}", self.damping_ratio.recip()).unwrap();
     }
 }
-impl ClearableTextEdits for SpringDamperScroller {
+impl ClearTextEdits for SpringDamperScroller {
     fn clear_text_edits(&mut self) {
         self.visit_text_edits(ClearingVisitor);
     }
@@ -1364,9 +1389,9 @@ impl From<SpringDamperScrollerCache> for SpringDamperScroller {
             angular_frequency: value.angular_frequency,
             damping_ratio: value.damping_ratio,
             should_smooth: value.should_smooth,
-            multiplier_display: format!("{}", value.multiplier),
-            stiffness_display: format!("{}", value.angular_frequency),
-            bounce_display: format!("{}", value.damping_ratio.recip()),
+            multiplier_text: TextEditBufs { display: format!("{}", value.multiplier), ..default!() },
+            stiffness_text: TextEditBufs { display: format!("{}", value.angular_frequency), ..default!() },
+            bounce_text: TextEditBufs { display: format!("{}", value.damping_ratio), ..default!() },
             ..default!()
         }
     }
@@ -1518,7 +1543,63 @@ impl StreamBuilder {
 #[derive(Default)]
 struct TextEditBufs {
     display: String,
-    edit: String
+    edit: String,
+    disabled: bool
+}
+impl<'a> AsView<'a, TextEditBufsView<'a>> for TextEditBufs {
+    fn as_view(&'a mut self) -> TextEditBufsView<'a> {
+        TextEditBufsView {
+            edit: &mut self.edit,
+            display: &self.display
+        }
+    }
+}
+impl<'a> CheckReify<'a, { Self::RESPONSE_COUNT }> for TextEditBufs {
+    fn check_reify(&'a mut self, ui: &mut egui::Ui, response: &Arr<egui::Response, { Self::RESPONSE_COUNT }>) {
+        self.as_view().check_reify(ui, response);
+    }
+}
+impl ClearTextEdits for TextEditBufs {
+    fn clear_text_edits(&mut self) {
+        self.edit.clear();
+    }
+}
+impl IsHinting for TextEditBufs {
+    fn is_hinting(&self) -> bool {
+        self.edit.is_empty() && !self.display.is_empty()
+    }
+}
+impl ResponseCount for TextEditBufs {
+    const RESPONSE_COUNT: usize = 1;
+}
+
+#[derive(FieldCount)]
+struct TextEditBufsView<'a> {
+    edit: &'a mut String,
+    display: &'a str
+}
+impl<'a> AsView<'a, Self> for TextEditBufsView<'a> {
+    fn as_view(&'a mut self) -> Self {
+        Self {
+            edit: self.edit,
+            display: self.display
+        }
+    }
+}
+impl<'a> CheckReify<'a, { TextEditBufsView::RESPONSE_COUNT }> for TextEditBufsView<'a> {
+    fn check_reify(&'a mut self, ui: &mut egui::Ui, response: &Arr<egui::Response, { TextEditBufsView::RESPONSE_COUNT }>) {
+        if response.double_clicked() && self.is_hinting() {
+            self.reify(ui, response.id);
+        }
+    }
+}
+impl IsHinting for TextEditBufsView<'_> {
+    fn is_hinting(&self) -> bool {
+        self.edit.is_empty() && !self.display.is_empty()
+    }
+}
+impl ResponseCount for TextEditBufsView<'_> {
+    const RESPONSE_COUNT: usize = 1;
 }
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
@@ -1716,8 +1797,8 @@ enum Orientation {
 impl From<f32> for Orientation {
     fn from(value: f32) -> Self {
         match value < ASPECT_RATIO_3_2 {
-            true => Orientation::Wide,
-            false => Orientation::Tall
+            true => Self::Wide,
+            false => Self::Tall
         }
     }
 }
@@ -1793,10 +1874,18 @@ enum Watching {
     Words
 }
 
-trait ClearableTextEdits {
+trait AsView<'a, U> {
+    fn as_view(&'a mut self) -> U;
+}
+
+trait CheckReify<'a, const N: usize> {
+    fn check_reify(&'a mut self, ui: &mut egui::Ui, responses: &Arr<egui::Response, N>);
+}
+
+trait ClearTextEdits {
     fn clear_text_edits(&mut self);
 }
-impl ClearableTextEdits for String {
+impl ClearTextEdits for String {
     fn clear_text_edits(&mut self) {
         self.clear();
     }
@@ -1810,13 +1899,17 @@ trait GenerationIdCheckExt {
     fn check(&self, signal_ready: Option<&PollGroup>) -> ResVar<()>;
 }
 
+trait IsHinting {
+    fn is_hinting(&self) -> bool;
+}
+
 trait MutexExt<T: ?Sized> {
-    fn lock_scope<F, R>(&self, f: F) -> R where
-        F: FnOnce(MutexGuard<T>) -> R;
+    fn lock_scope<F, U>(&self, f: F) -> U where
+        F: FnOnce(MutexGuard<T>) -> U;
 }
 impl<T> MutexExt<T> for Mutex<T> {
-    fn lock_scope<F, R>(&self, f: F) -> R where
-        F: FnOnce(MutexGuard<T>) -> R
+    fn lock_scope<F, U>(&self, f: F) -> U where
+        F: FnOnce(MutexGuard<T>) -> U
     {
         let guard = self.lock();
 
@@ -1824,17 +1917,40 @@ impl<T> MutexExt<T> for Mutex<T> {
     }
 }
 
+trait Reify<'a> {
+    fn reify(&'a mut self, ui: &mut egui::Ui, id: egui::Id);
+}
+impl<'a, T> Reify<'a> for T where
+    T: AsView<'a, TextEditBufsView<'a>>
+{
+    fn reify(&'a mut self, ui: &mut egui::Ui, id: egui::Id) {
+        let view = self.as_view();
+
+        view.edit.push_str(view.display);
+
+        // Move cursor to end
+        let mut text_edit_state = egui::TextEdit::load_state(ui, id).unwrap();
+        let cursor_pos = egui::text::CCursor::new(view.edit.chars().count());
+        text_edit_state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor_pos)));
+        text_edit_state.store(ui, id);
+    }
+}
+
+trait ResponseCount {
+    const RESPONSE_COUNT: usize;
+}
+
 trait RwLockExt<T: ?Sized> {
-    fn write_scope<F>(&self, f: F) where
-        F: FnOnce(RwLockWriteGuard<T>);
+    fn write_scope<F, U>(&self, f: F) -> U where
+        F: FnOnce(RwLockWriteGuard<T>) -> U;
 }
 impl<T> RwLockExt<T> for RwLock<T> {
-    fn write_scope<F>(&self, f: F) where
-        F: FnOnce(RwLockWriteGuard<T>)
+    fn write_scope<F, U>(&self, f: F) -> U where
+        F: FnOnce(RwLockWriteGuard<T>) -> U
     {
         let guard = self.write();
 
-        f(guard);
+        f(guard)
     }
 }
 
@@ -1855,10 +1971,11 @@ impl WaitGroupExt for Option<WaitGroup> {
 }
 
 fn add_enum_radios<T>(ui: &mut egui::Ui, target: &mut T) where
-    T: IntoEnumIterator + PartialEq, &'static str: for<'a> From<&'a T>
+    T: IntoEnumIterator + PartialEq,
+    &'static str: for<'a> From<&'a T>
 {
     for var in T::iter() {
-        if ui.radio(*target == var, var.as_::<&str>()).clicked() {
+        if ui.radio(*target == var, var.ref_into::<&str>()).clicked() {
             *target = var;
         }
     }
@@ -1869,18 +1986,6 @@ fn add_pseudo_heading(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
         ui.label(text);
         ui.centered_and_justified(|ui| ui.add(egui::Separator::default().horizontal()))
     });
-}
-
-fn add_dim_edit(ui: &mut egui::Ui, enabled: bool, text: &mut TextEditBufs, dim: f32) -> egui::Response {
-    text.display.clear();
-    write!(text.display, "{}", dim).unwrap();
-
-    let text_edit = egui::TextEdit::singleline(&mut text.edit)
-        .hint_text(&text.display)
-        .char_limit(DIM_EDIT_CHAR_LIMIT)
-        .desired_width(DIM_EDIT_DESIRED_WIDTH);
-
-    ui.add_enabled(enabled, text_edit)
 }
 
 fn try_add_image(ui: &mut egui::Ui, image_state: &mut ImageState, text: &str, poll_ready: &PollGroup, animation: Option<&mut AnimationInfo>) -> egui::Response {
@@ -2450,8 +2555,8 @@ fn iris_blackman(info: IrisInfo) {
         render_pass0.set_bind_group(0, &bind_group0, default!());
         let push_constants = PushConstants {
             render_pass_kind: RenderPassKind::Horizontal as u32,
-            src_tex_extent: src_tex.as_::<Extent2dF>().into(),
-            dst_tex_extent: dst_tex0.as_::<Extent2dF>().into()
+            src_tex_extent: src_tex.ref_into::<Extent2dF>().into(),
+            dst_tex_extent: dst_tex0.ref_into::<Extent2dF>().into()
         };
         render_pass0.set_immediates(0, bytemuck::bytes_of(&push_constants));
         render_pass0.draw(0..3, 0..1);
@@ -2462,8 +2567,8 @@ fn iris_blackman(info: IrisInfo) {
         render_pass1.set_bind_group(0, &bind_group1, default!());
         let push_constants = PushConstants {
             render_pass_kind: RenderPassKind::Vertical as u32,
-            src_tex_extent: dst_tex0.as_::<Extent2dF>().into(),
-            dst_tex_extent: dst_tex1.as_::<Extent2dF>().into()
+            src_tex_extent: dst_tex0.ref_into::<Extent2dF>().into(),
+            dst_tex_extent: dst_tex1.ref_into::<Extent2dF>().into()
         };
         render_pass1.set_immediates(0, bytemuck::bytes_of(&push_constants));
         render_pass1.draw(0..3, 0..1);
@@ -3545,12 +3650,10 @@ struct MediaBrowser<'a> {
     grid_view_pending_op: Option<GridViewOp>,
     lookahead: usize,
     #[field_visit = "visit_grid_common_context_menu_text_edits"]
-    lookahead_edit: String,
-    lookahead_display: String,
+    lookahead_text: TextEditBufs,
     proximity: usize,
     #[field_visit = "visit_grid_common_context_menu_text_edits"]
-    proximity_edit: String,
-    proximity_display: String,
+    proximity_text: TextEditBufs,
     #[field_visit = "visit_grid_common_context_menu_text_edits"]
     animation: AnimationInfo,
     residence: Range<usize>,
@@ -3791,15 +3894,15 @@ impl<'a> eframe::App for MediaBrowser<'a> {
         self.cache.details_cell_size = self.details_cell_size;
         self.cache.lookahead = self.lookahead;
         self.cache.proximity = self.proximity;
-        self.cache.animation = self.animation.as_();
+        self.cache.animation = self.animation.ref_into();
         self.cache.scroll_kind = self.scroll_kind;
-        self.cache.ease_in_out_scroller = self.ease_in_out_scroller.as_();
-        self.cache.spring_damper_scroller = self.spring_damper_scroller.as_();
+        self.cache.ease_in_out_scroller = self.ease_in_out_scroller.ref_into();
+        self.cache.spring_damper_scroller = self.spring_damper_scroller.ref_into();
         self.cache.manga = MangaCache {
             scroll_kind: self.manga.scroll_kind,
-            ease_in_out_scroller: self.manga.ease_in_out_scroller.as_(),
-            spring_damper_scroller: self.manga.spring_damper_scroller.as_(),
-            auto_scroller: self.manga.auto_scroller.as_()
+            ease_in_out_scroller: self.manga.ease_in_out_scroller.ref_into(),
+            spring_damper_scroller: self.manga.spring_damper_scroller.ref_into(),
+            auto_scroller: self.manga.auto_scroller.ref_into()
         };
         self.cache.tags = self.tags.keys().cloned().collect();
         #[cfg(feature = "dev")] {
@@ -4042,7 +4145,7 @@ impl<'a> MediaBrowser<'a> {
                     to_thanatos.send(Soul::RgbaImage(image)).unwrap();
 
                     let image_info = get_image_info_from_grid_entry_mut(&mut images, &grid_entries, index).unwrap();
-                    image_info.states.grid = ImageState::Ready { tex_id, extent: tex.as_() };
+                    image_info.states.grid = ImageState::Ready { tex_id, extent: tex.ref_into() };
                 },
                 Err((_, index)) => {
                     let image_info = get_image_info_from_grid_entry_mut(&mut images, &grid_entries, index).unwrap();
@@ -4092,11 +4195,9 @@ impl<'a> MediaBrowser<'a> {
             grid_view_i: default!(),
             grid_view_pending_op: default!(),
             lookahead,
-            lookahead_edit: default!(),
-            lookahead_display: default!(),
+            lookahead_text: default!(),
             proximity,
-            proximity_edit: default!(),
-            proximity_display: default!(),
+            proximity_text: default!(),
             animation,
             residence,
             stream: default!(),
@@ -4154,7 +4255,7 @@ impl<'a> MediaBrowser<'a> {
 
     fn assess_partial_tex_ready(&mut self, partial_tex: PartialTex) {
         let PartialTex { tex, tex_id, captive, stage, index, cancel, .. } = partial_tex;
-        let extent = tex.as_();
+        let extent = tex.ref_into();
 
         if let Some((image, tex_ready)) = captive {
             if let Some(tex_ready) = tex_ready {
@@ -4210,7 +4311,7 @@ impl<'a> MediaBrowser<'a> {
         }
     }
 
-    fn try_add_cell_extent_edit(&mut self, ui: &mut egui::Ui) {
+    fn add_cell_extent_edits(&mut self, ui: &mut egui::Ui) {
         let (
             cell_text,
             cell_size,
@@ -4231,9 +4332,11 @@ impl<'a> MediaBrowser<'a> {
             ),
             _ => return
         };
+        cell_text.width.disabled = !cell_text.height.edit.is_empty();
+        cell_text.height.disabled = !cell_text.width.edit.is_empty();
 
-        let cell_width_edit_resp = add_dim_edit(ui, cell_text.height.edit.is_empty(), &mut cell_text.width, cell_size.x);
-        let cell_height_edit_resp = add_dim_edit(ui, cell_text.width.edit.is_empty(), &mut cell_text.height, cell_size.y);
+        let cell_edits_resps = cell_text.add_text_edits(ui, cell_size.into());
+        cell_text.check_reify(ui, &cell_edits_resps);
 
         let try_set_cell_extent = |ui: &mut egui::Ui, cell_text: &mut Extent2dText, extent: Option<Extent2dF>| {
             if let Some(extent) = extent {
@@ -4249,7 +4352,7 @@ impl<'a> MediaBrowser<'a> {
             }
         };
 
-        if cell_width_edit_resp.lost_focus() && enter_pressed(ui) {
+        if cell_edits_resps.width().lost_focus() && enter_pressed(ui) {
             let extent = cell_text.width.edit.parse::<u32>().ok().map(|val| {
                 let width = val.next_multiple_of(2) as f32;
                 let height = width * ASPECT_RATIO_3_2;
@@ -4258,8 +4361,8 @@ impl<'a> MediaBrowser<'a> {
             });
 
             try_set_cell_extent(ui, cell_text, extent);
-            cell_width_edit_resp.request_focus();
-        } else if cell_height_edit_resp.lost_focus() && enter_pressed(ui) {
+            cell_edits_resps.width().request_focus();
+        } else if cell_edits_resps.height().lost_focus() && enter_pressed(ui) {
             let extent = cell_text.height.edit.parse::<u32>().ok().map(|val| {
                 let width = (val as f32 / ASPECT_RATIO_3_2) as u32;
                 let width = width.next_multiple_of(2) as f32;
@@ -4269,7 +4372,46 @@ impl<'a> MediaBrowser<'a> {
             });
 
             try_set_cell_extent(ui, cell_text, extent);
-            cell_height_edit_resp.request_focus();
+            cell_edits_resps.height().request_focus();
+        }
+    }
+
+    fn add_viewport_extent_edits(&mut self, ui: &mut egui::Ui) {
+        let window_inner_edit_resps = self.window_inner_extent_text.add_text_edits(ui, self.window_inner_extent);
+        self.window_inner_extent_text.check_reify(ui, &window_inner_edit_resps);
+
+        let mut try_set_window_inner_extent = |ui: &mut egui::Ui| {
+            let window_inner_width = if self.window_inner_extent_text.width.edit.is_empty() {
+                Some(self.window_inner_extent.width)
+            } else {
+                self.window_inner_extent_text.width.edit.parse::<u32>().ok().map(|val| val.max(800) as f32)
+            };
+            let window_inner_height = if self.window_inner_extent_text.height.edit.is_empty() {
+                Some(self.window_inner_extent.height)
+            } else {
+                self.window_inner_extent_text.height.edit.parse::<u32>().ok().map(|val| val.max(600) as f32)
+            };
+
+            let window_inner_extent = window_inner_width.zip(window_inner_height);
+            if let Some((width, height)) = window_inner_extent {
+                ui.send_viewport_cmd(egui::ViewportCommand::InnerSize([width, height].into()));
+                if self.center_window {
+                    ui.send_viewport_cmd(egui::ViewportCommand::Center);
+                }
+
+                self.window_inner_extent_text.width.edit.clear();
+                self.window_inner_extent_text.height.edit.clear();
+
+                self.window_inner_extent = Extent2dF { width, height };
+            }
+        };
+        if window_inner_edit_resps.width().lost_focus() && enter_pressed(ui) {
+            try_set_window_inner_extent(ui);
+            window_inner_edit_resps.width().request_focus();
+        }
+        if window_inner_edit_resps.height().lost_focus() && enter_pressed(ui) {
+            try_set_window_inner_extent(ui);
+            window_inner_edit_resps.height().request_focus();
         }
     }
 
@@ -4906,15 +5048,10 @@ impl<'a> MediaBrowser<'a> {
             .close_behavior(close_behaviour)
             .show(|ui| self.common_grid_submenus(ui));
 
-        match menu {
-            Some(_) => if !self.grid_background_context_menu_open {
-                self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
-                self.grid_background_context_menu_open = true;
-            },
-            None => if self.grid_background_context_menu_open {
-                self.grid_background_context_menu_open = false;
-            }
+        if menu.is_some() && !self.grid_background_context_menu_open {
+            self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
         }
+        self.grid_background_context_menu_open = menu.is_some();
     }
 
     fn central_panel_details(&mut self, ui: &mut egui::Ui) {
@@ -5622,13 +5759,13 @@ impl<'a> MediaBrowser<'a> {
             }
 
             ui.menu_button("Reactive mode", |ui| {
-                if ui.radio(self.reactive_mode == ReactiveMode::On, ReactiveMode::On.as_::<&str>()).clicked() {
+                if ui.radio(self.reactive_mode == ReactiveMode::On, ReactiveMode::On.ref_into::<&str>()).clicked() {
                     self.reactive_mode = ReactiveMode::On;
                 }
-                if ui.radio(self.reactive_mode == ReactiveMode::Off, ReactiveMode::Off.as_::<&str>()).clicked() {
+                if ui.radio(self.reactive_mode == ReactiveMode::Off, ReactiveMode::Off.ref_into::<&str>()).clicked() {
                     self.reactive_mode = ReactiveMode::Off;
                 }
-                if ui.radio(self.reactive_mode == ReactiveMode::Windowed, ReactiveMode::Windowed.as_::<&str>()).clicked() {
+                if ui.radio(self.reactive_mode == ReactiveMode::Windowed, ReactiveMode::Windowed.ref_into::<&str>()).clicked() {
                     self.reactive_mode = ReactiveMode::Windowed;
                 }
             });
@@ -5642,49 +5779,14 @@ impl<'a> MediaBrowser<'a> {
                         if !matches!(self.view_kind, ViewKind::Manga) {
                             ui.label("Image:");
 
-                            self.try_add_cell_extent_edit(ui);
+                            self.add_cell_extent_edits(ui);
 
                             ui.end_row();
                         }
 
                         ui.label("Viewport:");
 
-                        let window_inner_width_edit_resp = add_dim_edit(ui, true, &mut self.window_inner_extent_text.width, self.window_inner_extent.width);
-                        let window_inner_height_edit_resp = add_dim_edit(ui, true, &mut self.window_inner_extent_text.height, self.window_inner_extent.height);
-
-                        let mut try_set_window_inner_extent = |ui: &mut egui::Ui| {
-                            let window_inner_width = if self.window_inner_extent_text.width.edit.is_empty() {
-                                Some(self.window_inner_extent.width)
-                            } else {
-                                self.window_inner_extent_text.width.edit.parse::<u32>().ok().map(|val| val.max(800) as f32)
-                            };
-                            let window_inner_height = if self.window_inner_extent_text.height.edit.is_empty() {
-                                Some(self.window_inner_extent.height)
-                            } else {
-                                self.window_inner_extent_text.height.edit.parse::<u32>().ok().map(|val| val.max(600) as f32)
-                            };
-
-                            let window_inner_extent = window_inner_width.zip(window_inner_height);
-                            if let Some((width, height)) = window_inner_extent {
-                                ui.send_viewport_cmd(egui::ViewportCommand::InnerSize([width, height].into()));
-                                if self.center_window {
-                                    ui.send_viewport_cmd(egui::ViewportCommand::Center);
-                                }
-
-                                self.window_inner_extent_text.width.edit.clear();
-                                self.window_inner_extent_text.height.edit.clear();
-
-                                self.window_inner_extent = Extent2dF { width, height };
-                            }
-                        };
-                        if window_inner_width_edit_resp.lost_focus() && enter_pressed(ui) {
-                            try_set_window_inner_extent(ui);
-                            window_inner_width_edit_resp.request_focus();
-                        }
-                        if window_inner_height_edit_resp.lost_focus() && enter_pressed(ui) {
-                            try_set_window_inner_extent(ui);
-                            window_inner_height_edit_resp.request_focus();
-                        }
+                        self.add_viewport_extent_edits(ui);
 
                         ui.end_row();
                     });
@@ -5757,15 +5859,20 @@ impl<'a> MediaBrowser<'a> {
                 .show(ui, |ui| {
                     ui.label("Duration:");
 
-                    self.animation.dur_display.clear();
-                    write!(self.animation.dur_display, "{:.2}", self.animation.dur).unwrap();
-                    let animation_dur_edit_resp = egui::TextEdit::singleline(&mut self.animation.dur_edit)
-                        .hint_text(&self.animation.dur_display)
+                    self.animation.dur_text.display.clear();
+                    write!(self.animation.dur_text.display, "{:.2}", self.animation.dur).unwrap();
+
+                    let animation_dur_edit_resp = egui::TextEdit::singleline(&mut self.animation.dur_text.edit)
+                        .hint_text(&self.animation.dur_text.display)
                         .show(ui)
+                        .response
                         .response;
+
+                    self.animation.dur_text.check_reify(ui, animation_dur_edit_resp.ref_into());
+
                     if animation_dur_edit_resp.lost_focus() && enter_pressed(ui) {
-                        if let Ok(dur) = self.animation.dur_edit.parse::<f32>() {
-                            self.animation.dur_edit.clear();
+                        if let Ok(dur) = self.animation.dur_text.edit.parse::<f32>() {
+                            self.animation.dur_text.edit.clear();
                             self.animation.dur = dur.max(0.1);
                         }
 
@@ -5787,15 +5894,20 @@ impl<'a> MediaBrowser<'a> {
                 .show(ui, |ui| {
                     ui.label(lookahead_lynchpin);
 
-                    self.lookahead_display.clear();
-                    write!(self.lookahead_display, "{}", self.lookahead).unwrap();
-                    let lookahead_edit_resp = egui::TextEdit::singleline(&mut self.lookahead_edit)
-                        .hint_text(&self.lookahead_display)
+                    self.lookahead_text.display.clear();
+                    write!(self.lookahead_text.display, "{}", self.lookahead).unwrap();
+
+                    let lookahead_edit_resp = egui::TextEdit::singleline(&mut self.lookahead_text.edit)
+                        .hint_text(&self.lookahead_text.display)
                         .show(ui)
+                        .response
                         .response;
+
+                    self.lookahead_text.check_reify(ui, lookahead_edit_resp.ref_into());
+
                     if lookahead_edit_resp.lost_focus() && enter_pressed(ui) {
-                        if let Ok(lookahead) = self.lookahead_edit.parse::<usize>() {
-                            self.lookahead_edit.clear();
+                        if let Ok(lookahead) = self.lookahead_text.edit.parse::<usize>() {
+                            self.lookahead_text.edit.clear();
                             self.lookahead = lookahead.max(2);
                         }
 
@@ -5806,15 +5918,20 @@ impl<'a> MediaBrowser<'a> {
 
                     ui.label("Proximity:");
 
-                    self.proximity_display.clear();
-                    write!(self.proximity_display, "{}", self.proximity).unwrap();
-                    let proximity_edit_resp = egui::TextEdit::singleline(&mut self.proximity_edit)
-                        .hint_text(&self.proximity_display)
+                    self.proximity_text.display.clear();
+                    write!(self.proximity_text.display, "{}", self.proximity).unwrap();
+
+                    let proximity_edit_resp = egui::TextEdit::singleline(&mut self.proximity_text.edit)
+                        .hint_text(&self.proximity_text.display)
                         .show(ui)
+                        .response
                         .response;
+
+                    self.proximity_text.check_reify(ui, proximity_edit_resp.ref_into());
+
                     if proximity_edit_resp.lost_focus() && enter_pressed(ui) {
-                        if let Ok(proximity) = self.proximity_edit.parse::<usize>() {
-                            self.proximity_edit.clear();
+                        if let Ok(proximity) = self.proximity_text.edit.parse::<usize>() {
+                            self.proximity_text.edit.clear();
                             self.proximity = proximity.clamp(1, self.lookahead - 1);
                         }
 
@@ -5873,15 +5990,19 @@ impl<'a> MediaBrowser<'a> {
                         .show(ui, |ui| {
                             ui.label(multiplier_lynchpin.clone());
 
-                            ease_in_out_scroller.multiplier_display.clear();
-                            write!(ease_in_out_scroller.multiplier_display, "{:.2}", ease_in_out_scroller.multiplier).unwrap();
-                            let multiplier_edit_resp = egui::TextEdit::singleline(&mut ease_in_out_scroller.multiplier_edit)
-                                .hint_text(&ease_in_out_scroller.multiplier_display)
+                            ease_in_out_scroller.multiplier_text.display.clear();
+                            write!(ease_in_out_scroller.multiplier_text.display, "{:.2}", ease_in_out_scroller.multiplier).unwrap();
+                            let multiplier_edit_resp = egui::TextEdit::singleline(&mut ease_in_out_scroller.multiplier_text.edit)
+                                .hint_text(&ease_in_out_scroller.multiplier_text.display)
                                 .show(ui)
+                                .response
                                 .response;
+
+                            ease_in_out_scroller.multiplier_text.check_reify(ui, multiplier_edit_resp.ref_into());
+
                             if multiplier_edit_resp.lost_focus() && enter_pressed(ui) {
-                                if let Ok(multiplier) = ease_in_out_scroller.multiplier_edit.parse::<f32>() {
-                                    ease_in_out_scroller.multiplier_edit.clear();
+                                if let Ok(multiplier) = ease_in_out_scroller.multiplier_text.edit.parse::<f32>() {
+                                    ease_in_out_scroller.multiplier_text.edit.clear();
                                     ease_in_out_scroller.multiplier = multiplier.max(0.1);
                                 }
 
@@ -5902,13 +6023,17 @@ impl<'a> MediaBrowser<'a> {
 
                             ui.label(multiplier_lynchpin.clone());
 
-                            let multiplier_edit_resp = egui::TextEdit::singleline(&mut spring_damper_scroller.multiplier_edit)
-                                .hint_text(&spring_damper_scroller.multiplier_display)
+                            let multiplier_edit_resp = egui::TextEdit::singleline(&mut spring_damper_scroller.multiplier_text.edit)
+                                .hint_text(&spring_damper_scroller.multiplier_text.display)
                                 .show(ui)
+                                .response
                                 .response;
+
+                            spring_damper_scroller.multiplier_text.check_reify(ui, multiplier_edit_resp.ref_into());
+
                             if multiplier_edit_resp.lost_focus() && enter_pressed(ui) {
-                                if let Ok(multiplier) = spring_damper_scroller.multiplier_edit.parse::<f32>() {
-                                    spring_damper_scroller.multiplier_edit.clear();
+                                if let Ok(multiplier) = spring_damper_scroller.multiplier_text.edit.parse::<f32>() {
+                                    spring_damper_scroller.multiplier_text.edit.clear();
                                     spring_damper_scroller.multiplier = multiplier.max(0.1);
                                 }
 
@@ -5919,13 +6044,17 @@ impl<'a> MediaBrowser<'a> {
 
                             ui.label("Stiffness:");
 
-                            let stiffness_edit_resp = egui::TextEdit::singleline(&mut spring_damper_scroller.stiffness_edit)
-                                .hint_text(&spring_damper_scroller.stiffness_display)
+                            let stiffness_edit_resp = egui::TextEdit::singleline(&mut spring_damper_scroller.stiffness_text.edit)
+                                .hint_text(&spring_damper_scroller.stiffness_text.display)
                                 .show(ui)
+                                .response
                                 .response;
+
+                            spring_damper_scroller.stiffness_text.check_reify(ui, stiffness_edit_resp.ref_into());
+
                             if stiffness_edit_resp.lost_focus() && enter_pressed(ui) {
-                                if let Ok(stiffness) = spring_damper_scroller.stiffness_edit.parse::<u32>() {
-                                    spring_damper_scroller.stiffness_edit.clear();
+                                if let Ok(stiffness) = spring_damper_scroller.stiffness_text.edit.parse::<u32>() {
+                                    spring_damper_scroller.stiffness_text.edit.clear();
                                     spring_damper_scroller.update_stiffness(stiffness.max(1) as f32);
                                 }
 
@@ -5936,13 +6065,17 @@ impl<'a> MediaBrowser<'a> {
 
                             ui.label("Bounce:");
 
-                            let bounce_edit_resp = egui::TextEdit::singleline(&mut spring_damper_scroller.bounce_edit)
-                                .hint_text(&spring_damper_scroller.bounce_display)
+                            let bounce_edit_resp = egui::TextEdit::singleline(&mut spring_damper_scroller.bounce_text.edit)
+                                .hint_text(&spring_damper_scroller.bounce_text.display)
                                 .show(ui)
+                                .response
                                 .response;
+
+                            spring_damper_scroller.bounce_text.check_reify(ui, bounce_edit_resp.ref_into());
+
                             if bounce_edit_resp.lost_focus() && enter_pressed(ui) {
-                                if let Ok(bounce) = spring_damper_scroller.bounce_edit.parse::<f32>() {
-                                    spring_damper_scroller.bounce_edit.clear();
+                                if let Ok(bounce) = spring_damper_scroller.bounce_text.edit.parse::<f32>() {
+                                    spring_damper_scroller.bounce_text.edit.clear();
                                     spring_damper_scroller.update_bounce(bounce.max(0.1));
                                 }
 
@@ -5963,15 +6096,19 @@ impl<'a> MediaBrowser<'a> {
                     .show(ui, |ui| {
                         ui.label(multiplier_lynchpin);
 
-                        self.manga.auto_scroller.multiplier_display.clear();
-                        write!(self.manga.auto_scroller.multiplier_display, "{:.2}", self.manga.auto_scroller.multiplier).unwrap();
-                        let multiplier_edit_resp = egui::TextEdit::singleline(&mut self.manga.auto_scroller.multiplier_edit)
-                            .hint_text(&self.manga.auto_scroller.multiplier_display)
+                        self.manga.auto_scroller.multiplier_text.display.clear();
+                        write!(self.manga.auto_scroller.multiplier_text.display, "{:.2}", self.manga.auto_scroller.multiplier).unwrap();
+                        let multiplier_edit_resp = egui::TextEdit::singleline(&mut self.manga.auto_scroller.multiplier_text.edit)
+                            .hint_text(&self.manga.auto_scroller.multiplier_text.display)
                             .show(ui)
+                            .response
                             .response;
+
+                        self.manga.auto_scroller.multiplier_text.check_reify(ui, multiplier_edit_resp.ref_into());
+
                         if multiplier_edit_resp.lost_focus() && enter_pressed(ui) {
-                            if let Ok(multiplier) = self.manga.auto_scroller.multiplier_edit.parse::<f32>() {
-                                self.manga.auto_scroller.multiplier_edit.clear();
+                            if let Ok(multiplier) = self.manga.auto_scroller.multiplier_text.edit.parse::<f32>() {
+                                self.manga.auto_scroller.multiplier_text.edit.clear();
                                 self.manga.auto_scroller.multiplier = multiplier.max(0.1);
                             }
 
@@ -6629,7 +6766,7 @@ impl<'a> MediaBrowser<'a> {
             image_info.syncs.signal_all();
 
             let mut syncs_iter = image_info.syncs.iter();
-            let file_locks: [_; ImageSyncs::field_count()] = array::from_fn(|_| {
+            let file_locks: [_; ImageSyncs::FIELD_COUNT] = array::from_fn(|_| {
                 let sync = syncs_iter.next().unwrap();
 
                 sync.file_lock.clone()
@@ -7064,7 +7201,7 @@ impl<'a> MediaBrowser<'a> {
             ui.add_enabled_ui(!self.details_dir_entries.is_empty(), |ui| {
                 ui.checkbox(&mut self.maintain_sample_rate, "Maintain sample rate");
                 ui.add_enabled(self.enable_override_glsl_shaders_checkbox, egui::Checkbox::new(&mut self.override_glsl_shaders, "Override GLSL shaders"));
-                ui.menu_button("Discord Rich Presence", |ui| self.discord_menu(ui));
+                ui.menu_button("Discord Rich Presence", |ui| self.discord_rich_presence_submenumenu(ui));
             });
 
             ui.separator();
@@ -7082,7 +7219,7 @@ impl<'a> MediaBrowser<'a> {
         }
     }
 
-    fn discord_menu(&mut self, ui: &mut egui::Ui) {
+    fn discord_rich_presence_submenumenu(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let can_enable_discord = match self.discord_watching {
                 Watching::Movie => self.discord_app_ids.movies.is_some(),
@@ -7115,22 +7252,39 @@ impl<'a> MediaBrowser<'a> {
             let grid_entry_info = &self.grid_entries[self.details_grid_entry_i];
             let dir_entry_info = &self.details_dir_entries[self.details_hovered_dir_entry_i];
 
-            let details_hint_text = match self.discord_watching {
-                Watching::TV => grid_entry_info.stem.as_ref(),
-                _ => dir_entry_info.stem.as_str()
+            let mut details_text = TextEditBufsView {
+                edit: &mut self.discord_details_edit,
+                display: match self.discord_watching {
+                    Watching::TV => grid_entry_info.stem.as_ref(),
+                    _ => dir_entry_info.stem.as_str()
+                }
             };
-            let details_text_edit = egui::TextEdit::singleline(&mut self.discord_details_edit).hint_text(details_hint_text);
+            let details_edit_resp = egui::TextEdit::singleline(details_text.edit)
+                .hint_text(details_text.display)
+                .show(ui)
+                .response
+                .response;
 
-            ui.add(details_text_edit);
+            details_text.check_reify(ui, details_edit_resp.ref_into());
 
             ui.end_row();
 
             if self.discord_watching == Watching::TV && grid_entry_info.file_kind == FileKind::Dir {
                 ui.label("State");
 
-                let state_text_edit = egui::TextEdit::singleline(&mut self.discord_state_edit).hint_text(dir_entry_info.stem.as_str());
+                let mut state_text = TextEditBufsView {
+                    edit: &mut self.discord_state_edit,
+                    display: dir_entry_info.stem.as_str()
+                };
+                let state_text_edit_resp = egui::TextEdit::singleline(state_text.edit)
+                    .hint_text(state_text.display)
+                    .show(ui)
+                    .response
+                    .response;
 
-                ui.add(state_text_edit);
+                state_text.check_reify(ui, state_text_edit_resp.ref_into());
+
+                ui.end_row();
             }
         });
     }
