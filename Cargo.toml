@@ -85,6 +85,36 @@ zip = "8.6.0"
 zune-jpeg = "0.5.15"
 zune-png = "0.5.2"
 
+[workspace.lints.clippy]
+# Pedantic
+case_sensitive_file_extension_comparisons = "warn"
+cast_lossless = "warn"
+cast_precision_loss = "warn"
+cloned_instead_of_copied = "warn"
+elidable_lifetime_names = "warn"
+explicit_into_iter_loop = "warn"
+if_not_else = "warn"
+inconsistent_struct_constructor = "warn"
+items_after_statements = "warn"
+manual_string_new = "warn"
+map_unwrap_or = "warn"
+redundant_closure = "warn"
+redundant_else = "warn"
+semicolon_if_nothing_returned = "warn"
+trivially_copy_pass_by_ref = "warn"
+unnecessary_semicolon = "warn"
+unused_self = "warn"
+# pedantic = "warn"
+
+# Restriction
+unseparated_literal_suffix = "warn"
+
+# Nursery
+use_self = "warn"
+
+[workspace.lints.rust]
+unused = "warn"
+
 [patch.crates-io]
 eframe = { git = "https://github.com/bph1248/egui.git", branch = "mod" }
 egui = { git = "https://github.com/bph1248/egui.git", branch = "mod" }
