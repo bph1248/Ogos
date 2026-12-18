@@ -6640,8 +6640,13 @@ impl MediaBrowser<'_> {
                 self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
                 self.grid_cell_context_menu_open = Some(menu_id);
             },
+            // Menu was closed on this cell
             None => if self.grid_cell_context_menu_open.is_some_and(|saved_id| [single_id, multi_id].contains(&saved_id)) {
-                // Menu was closed on this cell
+                // Remove selection
+                if let Some(SelectionKind::Single) = self.grid_entries_selection_kind {
+                    self.grid_entries_selection.remove(&self.grid_entry_i);
+                }
+
                 self.grid_cell_context_menu_open = None;
             }
         }
