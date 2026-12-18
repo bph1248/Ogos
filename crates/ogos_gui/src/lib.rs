@@ -22,7 +22,9 @@ use eframe::{
         containers::scroll_area::{
             ScrollBarVisibility,
             ScrollSource
-        }
+        },
+        theme::*,
+        widget_style::*
     },
     egui_wgpu
 };
@@ -77,6 +79,7 @@ const DIM_EDIT_CHAR_LIMIT: usize = 4;
 const DIM_EDIT_DESIRED_WIDTH: f32 = 60.;
 const FRAME_INNER_MARGIN: f32 = 15.;
 const GRID_IMAGE_SPACING: egui::Vec2 = egui::vec2(30., 30.);
+const GRID_CELL_MARGIN: egui::Margin = egui::Margin { left: 0, right: GRID_IMAGE_SPACING.x as i8, top: 0, bottom: GRID_IMAGE_SPACING.y as i8 };
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const IMMEDIATE_SIZE: u32 = (mem::size_of::<RenderPassKind>() + 2 * mem::size_of::<Extent2dF>()) as u32;
 const NIGHT_LIGHT: egui::Rgba = egui::Rgba::from_rgb(1., 0.6, 0.3);
@@ -144,18 +147,18 @@ struct AnimationInfo {
 impl AnimationInfo {
     fn get_opacity_forward(&mut self, ui: &mut egui::Ui) -> f32 {
         match self.target {
-            true => ui.animate_bool_with_time_and_easing("animate".into(), true, self.dur, self.kind.as_easing()),
+            true => ui.animate_bool_with_time_and_easing(ui.scope_id().with("animate"), true, self.dur, self.kind.as_easing()),
             false => {
                 ui.clear_animations();
                 self.target = true; // For future calls
 
-                ui.animate_bool_with_time_and_easing("animate".into(), false, self.dur, self.kind.as_easing())
+                ui.animate_bool_with_time_and_easing(ui.scope_id().with("animate"), false, self.dur, self.kind.as_easing())
             }
         }
     }
 
     fn get_opacity(&mut self, ui: &mut egui::Ui) -> f32 {
-        ui.animate_bool_with_time_and_easing("animate".into(), self.target, self.dur, self.kind.as_easing())
+        ui.animate_bool_with_time_and_easing(ui.scope_id().with("animate"), self.target, self.dur, self.kind.as_easing())
     }
 }
 impl ClearTextEdits for AnimationInfo {
@@ -1543,6 +1546,18 @@ impl StreamBuilder {
         self.load = load;
 
         self
+    }
+}
+
+struct TextEditAlign;
+impl StyleProvider<TextEditStyle> for TextEditAlign {
+    fn style(&mut self, modifiers: &StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle = DefaultStyle.style(modifiers);
+
+        // Force default alignment
+        style.atom_layout.align2 = None;
+
+        style
     }
 }
 
@@ -6463,6 +6478,8 @@ impl MediaBrowser<'_> {
             .striped(false)
             .vscroll(false)
             .cell_layout(egui::Layout::top_down(egui::Align::Center))
+            .cell_margin(GRID_CELL_MARGIN)
+            .edge_margin([false, false])
             .columns(egui_extras::Column::initial(self.grid_cell_size.x).at_most(self.grid_cell_size.x), row_cell_count)
             .body(|body| {
                 body.rows(self.grid_cell_size.y, row_count, |mut row| {
@@ -7393,6 +7410,7 @@ pub fn begin(kind: GuiKind) -> Res<(), { loc_var!(Gui) }> {
 
             cctx.egui_ctx.options_mut(|options| options.reduce_texture_memory = true);
             cctx.egui_ctx.set_pixels_per_point(1.0);
+            cctx.egui_ctx.replace_widget_theme::<TextEditStyle>(TextEditAlign);
             cctx.egui_ctx.global_style_mut(|style| {
                 let factor = 1.5;
 
