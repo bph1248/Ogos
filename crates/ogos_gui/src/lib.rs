@@ -2944,7 +2944,7 @@ fn ferry_base_image(info: FerryBaseImageInfo) -> Res1<()> {
         let (width, height) = image.dimensions();
 
         scaled_lock.lock_scope(|_| -> ResVar<_> {
-            cancel.check(None)?;
+            if cancel.check(None).is_err() { return Ok(()) }
 
             encoder.encode(image.as_raw(), width, height, image::ExtendedColorType::Rgba8)?;
 
@@ -4797,10 +4797,10 @@ impl MediaBrowser<'_> {
         while let Ok(scaled_tex) = self.from_iris.try_recv() {
             let ScaledTexManga { tex_id, index, cancel, extent } = scaled_tex;
 
-            if cancel.check(None).is_ok() {
-                self.manga.view[index].image_state = ImageStateManga::Ready { tex_id, extent };
-            } else {
+            if cancel.check(None).is_err() {
                 self.to_thanatos.send(Soul::TexId(tex_id)).unwrap();
+            } else {
+                self.manga.view[index].image_state = ImageStateManga::Ready { tex_id, extent };
             }
         }
 
