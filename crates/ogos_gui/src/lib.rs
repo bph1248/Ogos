@@ -4285,11 +4285,19 @@ impl MediaBrowser<'_> {
         match stage {
             Stage::Grid => {
                 let image_info = self.get_image_info_from_grid_entry_mut(index).unwrap();
-                image_info.states.grid = ImageState::Ready { tex_id, extent };
+
+                let old_image_state = mem::replace(&mut image_info.states.grid, ImageState::Ready { tex_id, extent });
+                if let ImageState::Ready { tex_id, .. } = old_image_state {
+                    self.to_thanatos.send(Soul::TexId(tex_id)).unwrap();
+                }
             },
             Stage::Details => {
                 let image_info = self.get_image_info_from_grid_entry_mut(index).unwrap();
-                image_info.states.details = ImageState::Ready { tex_id, extent };
+
+                let old_image_state = mem::replace(&mut image_info.states.details, ImageState::Ready { tex_id, extent });
+                if let ImageState::Ready { tex_id, .. } = old_image_state {
+                    self.to_thanatos.send(Soul::TexId(tex_id)).unwrap();
+                }
             },
             Stage::Manga => {
                 let make_iris_info = || IrisInfo {
