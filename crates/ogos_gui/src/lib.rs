@@ -78,8 +78,7 @@ const DETAILS_ENTRY_COUNT: usize = 64;
 const DIM_EDIT_CHAR_LIMIT: usize = 4;
 const DIM_EDIT_DESIRED_WIDTH: f32 = 60.;
 const FRAME_INNER_MARGIN: f32 = 15.;
-const GRID_IMAGE_SPACING: egui::Vec2 = egui::vec2(30., 30.);
-const GRID_CELL_MARGIN: egui::Margin = egui::Margin { left: 0, right: GRID_IMAGE_SPACING.x as i8, top: 0, bottom: GRID_IMAGE_SPACING.y as i8 };
+const GRID_CELL_MARGIN: egui::Margin = egui::Margin { left: 0, right: 30, top: 0, bottom: 30 };
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const IMMEDIATE_SIZE: u32 = (mem::size_of::<RenderPassKind>() + 2 * mem::size_of::<Extent2dF>()) as u32;
 const NIGHT_LIGHT: egui::Rgba = egui::Rgba::from_rgb(1., 0.6, 0.3);
@@ -4047,7 +4046,7 @@ impl MediaBrowser<'_> {
 
         let grid_cell_size = cache.grid_cell_size;
         let details_cell_size = cache.details_cell_size;
-        let grid_cell_space = grid_cell_size + GRID_IMAGE_SPACING;
+        let grid_cell_space = grid_cell_size + GRID_CELL_MARGIN.sum();
         let lookahead = cache.lookahead.max(2);
         let proximity = cache.proximity.clamp(1, lookahead - 1);
         let animation = cache.animation.into();
@@ -4379,7 +4378,7 @@ impl MediaBrowser<'_> {
 
                 *cell_size = extent.into();
                 if let Some(cell_space) = cell_space {
-                    *cell_space = *cell_size + GRID_IMAGE_SPACING;
+                    *cell_space = *cell_size + GRID_CELL_MARGIN.sum();
                 }
                 self.view_kind = rescale_kind;
 
@@ -6377,18 +6376,19 @@ impl MediaBrowser<'_> {
             Some(GridViewOp::Reset) => self.reset_grid_view(ui),
             Some(GridViewOp::Refresh) => self.refresh_grid_view(ui),
             _ => {
-                let row_cell_count = (ui.available_width() - self.grid_cell_size.x).div(self.grid_cell_space.x).ceil() as usize;
+                let row_cell_count = (ui.available_width() - self.grid_cell_space.x).div(self.grid_cell_space.x).ceil() as usize;
                 let max_cell_count = self.grid_view.len();
 
                 GridViewCellCounts { row: row_cell_count.clamp(1, max_cell_count), max: max_cell_count }
             }
         };
         let max_row_count = max_cell_count.div_ceil(row_cell_count);
-        let scroll_area_height = max_row_count as f32 * self.grid_cell_space.y - GRID_IMAGE_SPACING.y;
-        let max_scroll_offset = scroll_area_height.sub(self.central_rect.height()).max(0.);
+        let scroll_content_height = max_row_count as f32 * self.grid_cell_space.y - GRID_CELL_MARGIN.sum().y;
+        let max_scroll_offset = scroll_content_height.sub(self.central_rect.height()).at_least(0.);
 
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing = GRID_IMAGE_SPACING;
+            // Force scroll area to acknowledge cell spacing, else layout breaks
+            ui.spacing_mut().item_spacing = GRID_CELL_MARGIN.sum();
 
             let (
                 scroll_source,
@@ -6432,8 +6432,7 @@ impl MediaBrowser<'_> {
 
                     let available_rect = ui.available_rect_before_wrap();
 
-                    #[allow(clippy::cast_precision_loss)]
-                    let table_width = row_cell_count as f32 * self.grid_cell_space.x - GRID_IMAGE_SPACING.x;
+                    let table_width = row_cell_count as f32 * self.grid_cell_space.x - GRID_CELL_MARGIN.sum().x;
                     let table_rect = egui::Rect::from_center_size(
                         available_rect.center(),
                         [table_width, available_rect.height()].into()
