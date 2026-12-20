@@ -26,7 +26,8 @@ use eframe::{
         theme::*,
         widget_style::*
     },
-    egui_wgpu
+    egui_wgpu,
+    emath::NumExt
 };
 use fast_image_resize as fir;
 use indexmap::*;
