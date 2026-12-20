@@ -88,59 +88,43 @@ pub(crate) fn launch(name: &str, cli: &Cli, mut system: System) -> Res<(), { loc
             }
         }
 
-        let using_launcher = match game_info.url.as_ref() {
-            Some(url) => {
-                let launcher = Launcher::iter()
-                    .find(|launcher| {
-                        url.starts_with(launcher.as_url_prefix())
-                    })
-                    .ok_or(ErrVar::InvalidUrl)?;
+        if cli.gaming.use_special_k {
+            let skif_path = confirm_or_find_app(config.app_paths.skif.as_ref(), App::SKIF)?;
 
-                Some(launcher)
-            },
-            None => None
-        };
+            let mut cmd = Command::new(skif_path.as_ref());
+            cmd.args(["Start", "ServiceMode", "Minimize", "Temp"]);
 
-        let launcher_or_game_path = match using_launcher {
-            Some(launcher) => {
-                match launcher {
-                    Launcher::Epic => config.app_paths.epic,
-                    Launcher::Gog => config.app_paths.gog,
-                    Launcher::Steam => config.app_paths.steam
-                }
-            },
-            None => game_info.proc
-        };
-
-        let mut cmd;
-        match cli.gaming.use_special_k {
-            true => {
-                let skif_path = confirm_or_find_app(config.app_paths.skif.as_ref(), App::SKIF)?;
-
-                cmd = Command::new(skif_path.as_ref());
-                cmd.arg(launcher_or_game_path);
-            },
-            false => {
-                cmd = Command::new(launcher_or_game_path);
-            }
+            spawn_command(&mut cmd)?;
+            info!("{}: spawned: {}", module_path!(), cmd.as_display());
         }
 
-        match game_info.url.as_ref() {
+        let mut cmd;
+        match game_info.url {
             Some(url) => {
-                match using_launcher.as_ref().unwrap() {
+                let launcher = Launcher::iter()
+                    .find(|launcher| url.starts_with(launcher.as_url_prefix()))
+                    .ok_or(ErrVar::InvalidUrl)?;
+
+                match launcher {
+                    Launcher::Epic => {
+                        cmd = Command::new(config.app_paths.epic);
+                        cmd.arg(url);
+                    },
                     Launcher::Gog => {
                         let game_id = url.trim_start_matches(Launcher::Gog.as_url_prefix());
                         let game_id_arg = concat_string!("/gameId=", game_id);
 
+                        cmd = Command::new(config.app_paths.gog);
                         cmd.args(["/command=runGame", game_id_arg.as_str()]);
                     },
-                    _ => { // Epic/Steam
+                    Launcher::Steam => {
+                        cmd = Command::new(config.app_paths.steam);
                         cmd.arg(url);
                     }
-
                 }
             },
             None => {
+                cmd = Command::new(game_info.proc);
                 if let Some(args) = game_info.args.as_ref() {
                     cmd.args(args);
                 }
@@ -148,7 +132,7 @@ pub(crate) fn launch(name: &str, cli: &Cli, mut system: System) -> Res<(), { loc
         }
 
         spawn_command(&mut cmd)?;
-        info!("{}: spawned {}", module_path!(), cmd.as_display());
+        info!("{}: spawned: {}", module_path!(), cmd.as_display());
 
         let pid = (0..30).find_map(|_| {
             get_first_process(game_info.proc, &mut system)

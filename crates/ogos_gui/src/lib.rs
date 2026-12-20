@@ -2010,7 +2010,7 @@ fn add_pseudo_heading(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
 
 fn try_add_image(ui: &mut egui::Ui, image_state: &mut ImageState, text: &str, poll_ready: &PollGroup, animation: Option<&mut AnimationInfo>) -> egui::Response {
     match image_state {
-        ImageState::Ready { tex_id, extent, .. } if poll_ready.is_ready() => {
+        ImageState::Ready { tex_id, extent } if poll_ready.is_ready() => {
             if let Some(animation) = animation {
                 let opacity = animation.get_opacity_forward(ui);
                 ui.set_opacity(opacity);
@@ -2337,7 +2337,7 @@ fn create_blackman_render_pipelines(device: &wgpu::Device, bind_group_layout: &w
 }
 
 fn demeter(ctx: egui::Context, wgpu: egui_wgpu::RenderState, port: mpmc::Receiver<ImageBufInfo>, ship: mpmc::Sender<PartialTex>, chunk_size: usize) {
-    for ImageBufInfo { image, stage, index: view_i, cancel, tex_ready, .. } in port.iter() {
+    for ImageBufInfo { image, stage, index: view_i, cancel, tex_ready } in port.iter() {
         hotpath::measure_block!(formatcp!("{}::demeter", module_path!()), {
             let image_size = image.as_raw().len();
             let row_size = 4 * image.width() as usize;

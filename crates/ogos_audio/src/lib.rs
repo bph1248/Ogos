@@ -1,4 +1,5 @@
 use ogos_common::*;
+use ogos_core::*;
 use ogos_config as config;
 use ogos_err::*;
 
@@ -141,8 +142,7 @@ pub fn set_endpoint(name: &str) -> Res<()> { unsafe {
         cmd.args(&app.args);
 
         spawn_command(&mut cmd)?;
-
-        info!("{}: spawned endpoint proc: {}: {:?}", module_path!(), app.path, app.args);
+        info!("{}: spawned: {}", module_path!(), cmd.as_display());
     }
 
     Ok(())

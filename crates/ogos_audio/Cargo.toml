@@ -13,5 +13,6 @@ com-policy-config = { workspace = true }
 log = { workspace = true }
 ogos_common = { workspace = true }
 ogos_config = { workspace = true }
+ogos_core = { workspace = true }
 ogos_err = { workspace = true }
 windows_061 = { workspace = true }
