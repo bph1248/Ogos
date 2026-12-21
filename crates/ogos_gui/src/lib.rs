@@ -10,6 +10,7 @@ use ogos_proc_macros::*;
 use ogos_video as video;
 
 use bytemuck::*;
+use cognomen::*;
 use concat_string::*;
 #[cfg(feature = "hotpath")]
 use const_format::*;
@@ -81,9 +82,10 @@ const DIM_EDIT_DESIRED_WIDTH: f32 = 60.;
 const FRAME_INNER_MARGIN: f32 = 15.;
 const GRID_CELL_MARGIN: egui::Margin = egui::Margin { left: 0, right: 30, top: 0, bottom: 30 };
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
-const IMMEDIATE_SIZE: u32 = (mem::size_of::<RenderPassKind>() + 2 * mem::size_of::<Extent2dF>()) as u32;
+const IMMEDIATE_SIZE: u32 = mem::size_of::<PushConstants>() as u32;
 const NIGHT_LIGHT: egui::Rgba = egui::Rgba::from_rgb(1., 0.6, 0.3);
 const PCIE_TRANSFER_LIMIT_MIBS: usize = 3840;
+const REQUIRES_RESTART: &str = "Requires restart";
 const SEPARATOR_STROKE_BRIGHT_GRAY: egui::Color32 = egui::Color32::from_gray(90);
 const SEPARATOR_STROKE_DEFAULT_GRAY: egui::Color32 = egui::Color32::from_gray(60);
 const SEPARATOR_WIDTH: f32 = 2.;
@@ -190,6 +192,8 @@ struct Cache {
     enable_fullscreen: bool,
     #[serde(default)]
     reactive_mode: ReactiveMode,
+    #[serde(default)]
+    swapchain_kind: SwapchainKind,
     #[serde(default = "default_true")]
     center_window: bool,
     #[serde(default = "default_true")]
@@ -1069,7 +1073,7 @@ struct Preset {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct PushConstants {
-    render_pass_kind: u32,
+    render_pass_kind: [u32; 2],
     src_tex_extent: [f32; 2],
     dst_tex_extent: [f32; 2]
 }
@@ -1662,7 +1666,8 @@ fn quartic_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(4)
 }
 
-#[derive(Clone, Copy, Deserialize, EnumIter, IntoStaticStr, PartialEq, Serialize)]
+#[derive(Clone, Cognomen, Copy, Deserialize, EnumIter, PartialEq, Serialize)]
+#[cognomen(PascalCase)]
 pub enum AnimationKind {
     Linear,
     Quadratic,
@@ -1824,7 +1829,8 @@ impl From<f32> for Orientation {
     }
 }
 
-#[derive(Clone, Copy, Default, Deserialize, IntoStaticStr, PartialEq, Serialize)]
+#[derive(Clone, Cognomen, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[cognomen(PascalCase)]
 enum ReactiveMode {
     On,
     Off,
@@ -1868,6 +1874,14 @@ enum Stage {
     Grid,
     Details,
     Manga
+}
+
+#[derive(Clone, Cognomen, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[cognomen(PascalCase)]
+enum SwapchainKind {
+    Native,
+    #[default]
+    Dxgi
 }
 
 enum TagOp {
@@ -1992,11 +2006,10 @@ impl WaitGroupExt for Option<WaitGroup> {
 }
 
 fn add_enum_radios<T>(ui: &mut egui::Ui, target: &mut T) where
-    T: IntoEnumIterator + PartialEq,
-    &'static str: for<'a> From<&'a T>
+    T: IntoEnumIterator + Label + PartialEq
 {
     for var in T::iter() {
-        if ui.radio(*target == var, var.ref_into::<&str>()).clicked() {
+        if ui.radio(*target == var, var.as_str()).clicked() {
             *target = var;
         }
     }
@@ -2091,7 +2104,8 @@ fn alloc_texture(wgpu: &egui_wgpu::RenderState, width: u32, height: u32, render_
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage,
-        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb]
+        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        texture_binding_view_dimension: None
     };
     let tex = device.create_texture(&tex_desc);
     let tex_view = tex.create_view(&default!());
@@ -2378,7 +2392,8 @@ fn iris_sampler(info: IrisInfo, filter_mode: wgpu::FilterMode) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        view_formats: &[TextureFormat::Rgba8Unorm]
+        view_formats: &[TextureFormat::Rgba8Unorm],
+        texture_binding_view_dimension: None
     };
     let dst_tex = device.create_texture(&dst_tex_desc);
 
@@ -2474,7 +2489,8 @@ fn iris_blackman(info: IrisInfo) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        view_formats: default!()
+        view_formats: default!(),
+        texture_binding_view_dimension: None
     };
     let dst_tex1_desc = wgpu::TextureDescriptor {
         label: None,
@@ -2488,7 +2504,8 @@ fn iris_blackman(info: IrisInfo) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        view_formats: &[TextureFormat::Rgba8Unorm]
+        view_formats: &[TextureFormat::Rgba8Unorm],
+        texture_binding_view_dimension: None
     };
     let dst_tex0 = device.create_texture(&dst_tex0_desc);
     let dst_tex1 = device.create_texture(&dst_tex1_desc);
@@ -2575,7 +2592,7 @@ fn iris_blackman(info: IrisInfo) {
         render_pass0.set_pipeline(&scaler.blackman_render_pipeline0);
         render_pass0.set_bind_group(0, &bind_group0, default!());
         let push_constants = PushConstants {
-            render_pass_kind: RenderPassKind::Horizontal as u32,
+            render_pass_kind: [RenderPassKind::Horizontal as u32, 0],
             src_tex_extent: src_tex.ref_into::<Extent2dF>().into(),
             dst_tex_extent: dst_tex0.ref_into::<Extent2dF>().into()
         };
@@ -2587,7 +2604,7 @@ fn iris_blackman(info: IrisInfo) {
         render_pass1.set_pipeline(&scaler.blackman_render_pipeline1);
         render_pass1.set_bind_group(0, &bind_group1, default!());
         let push_constants = PushConstants {
-            render_pass_kind: RenderPassKind::Vertical as u32,
+            render_pass_kind: [RenderPassKind::Vertical as u32, 0],
             src_tex_extent: dst_tex0.ref_into::<Extent2dF>().into(),
             dst_tex_extent: dst_tex1.ref_into::<Extent2dF>().into()
         };
@@ -3649,6 +3666,7 @@ struct MediaBrowser<'a> {
     window_inner_extent_text: Extent2dText, // 'Viewport'
     viewport_focused: bool,
     reactive_mode: ReactiveMode,
+    swapchain_kind: SwapchainKind,
     image_dirs: &'static ImageDirs,
     images: IndexMap<Arc<str>, ImageInfo>,
     cache_path: PathBuf,
@@ -3911,6 +3929,7 @@ impl eframe::App for MediaBrowser<'_> {
 
         self.cache.enable_fullscreen = self.enable_fullscreen;
         self.cache.reactive_mode = self.reactive_mode;
+        self.cache.swapchain_kind = self.swapchain_kind;
         self.cache.center_window = self.center_window;
         self.cache.enable_decorations = self.enable_decorations;
         self.cache.window_inner_extent = match self.enable_fullscreen {
@@ -4181,7 +4200,7 @@ impl MediaBrowser<'_> {
             }
         }
 
-        let submission_i = wgpu.queue.submit(None);
+        let submission_i = wgpu.queue.submit(None).expect("Render queue should always accept submissions");
         wgpu.device.poll(wgpu::PollType::Wait { submission_index: Some(submission_i), timeout: None })?;
 
         Ok(Self {
@@ -4197,6 +4216,7 @@ impl MediaBrowser<'_> {
             window_inner_extent_text: default!(),
             viewport_focused: default!(),
             reactive_mode: cache.reactive_mode,
+            swapchain_kind: cache.swapchain_kind,
             image_dirs,
             images,
             cache_path,
@@ -5802,15 +5822,53 @@ impl MediaBrowser<'_> {
             }
 
             ui.menu_button("Reactive mode", |ui| {
-                if ui.radio(self.reactive_mode == ReactiveMode::On, ReactiveMode::On.ref_into::<&str>()).clicked() {
+                ui.set_min_width(SUBMENU_WIDTH_SML);
+
+                if ui.radio(self.reactive_mode == ReactiveMode::On, ReactiveMode::On.as_str()).clicked() {
                     self.reactive_mode = ReactiveMode::On;
                 }
-                if ui.radio(self.reactive_mode == ReactiveMode::Off, ReactiveMode::Off.ref_into::<&str>()).clicked() {
+                if ui.radio(self.reactive_mode == ReactiveMode::Off, ReactiveMode::Off.as_str()).clicked() {
                     self.reactive_mode = ReactiveMode::Off;
                 }
-                if ui.radio(self.reactive_mode == ReactiveMode::Windowed, ReactiveMode::Windowed.ref_into::<&str>()).clicked() {
+                if ui.radio(self.reactive_mode == ReactiveMode::Windowed, ReactiveMode::Windowed.as_str()).clicked() {
                     self.reactive_mode = ReactiveMode::Windowed;
                 }
+            });
+
+            ui.menu_button("Swapchain", |ui| {
+                ui.set_min_width(SUBMENU_WIDTH_SML);
+
+                // Tooltips read global style - set and reset around menu
+                let global_style = ui.global_style();
+                let show_tooltips_only_when_still = global_style.interaction.show_tooltips_only_when_still;
+                let tooltip_delay = global_style.interaction.tooltip_delay;
+                ui.global_style_mut(|global| {
+                    global.interaction.show_tooltips_only_when_still = false;
+                    global.interaction.tooltip_delay = 0.;
+                });
+
+                let native_selected = self.swapchain_kind == SwapchainKind::Native;
+                let resp = ui.radio(native_selected, SwapchainKind::Native.as_str());
+                if resp.clicked() {
+                    self.swapchain_kind = SwapchainKind::Native;
+                }
+                if !native_selected && self.cache.swapchain_kind != SwapchainKind::Native {
+                    resp.on_hover_text(REQUIRES_RESTART);
+                }
+
+                let dxgi_selected = self.swapchain_kind == SwapchainKind::Dxgi;
+                let resp = ui.radio(dxgi_selected, SwapchainKind::Dxgi.in_case(Case::Upper));
+                if resp.clicked() {
+                    self.swapchain_kind = SwapchainKind::Dxgi;
+                }
+                if !dxgi_selected && self.cache.swapchain_kind != SwapchainKind::Dxgi {
+                    resp.on_hover_text(REQUIRES_RESTART);
+                }
+
+                ui.global_style_mut(|global| {
+                    global.interaction.show_tooltips_only_when_still = show_tooltips_only_when_still;
+                    global.interaction.tooltip_delay = tooltip_delay;
+                });
             });
 
             if !self.enable_fullscreen {
@@ -5926,6 +5984,8 @@ impl MediaBrowser<'_> {
                 });
 
             ui.menu_button("Easing", |ui| {
+                ui.set_min_width(SUBMENU_WIDTH_SML);
+
                 add_enum_radios(ui, &mut self.animation.kind);
             });
 
@@ -7334,9 +7394,13 @@ impl MediaBrowser<'_> {
     }
 }
 
-fn make_native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
+fn make_native_options(viewport: egui::ViewportBuilder, vulkan_backend_options: wgpu::VulkanBackendOptions) -> eframe::NativeOptions {
     let mut wgpu_setup_create_new = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     wgpu_setup_create_new.instance_descriptor.backends = wgpu::Backends::VULKAN;
+    wgpu_setup_create_new.instance_descriptor.backend_options = wgpu::BackendOptions {
+        vulkan: vulkan_backend_options,
+        ..default!()
+    };
     wgpu_setup_create_new.instance_descriptor.flags = wgpu::InstanceFlags::empty();
     wgpu_setup_create_new.device_descriptor = Arc::new(|_| {
         wgpu::DeviceDescriptor {
@@ -7372,36 +7436,52 @@ pub fn begin(kind: GuiKind) -> Res<(), { loc_var!(Gui) }> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_icon(icon_data);
 
-    let media_browser_prep = if let GuiKind::MediaBrowser = kind {
-        let current_exe_dir = CURRENT_EXE_DIR.get().unwrap();
-        let base_images_dir = current_exe_dir.join("images");
-        let grid_images_dir = base_images_dir.join("grid");
-        let details_images_dir = base_images_dir.join("details");
-        let image_dirs = ImageDirs {
-            base: base_images_dir,
-            grid: grid_images_dir,
-            details: details_images_dir
-        };
-        let image_dirs = Box::leak(Box::new(image_dirs));
+    let (native_options, media_browser_prep) = match kind {
+        GuiKind::Info { .. } => {
+            let vulkan_backend_options = wgpu::VulkanBackendOptions {
+                swapchain_kind: wgpu::VulkanSwapchainKind::DxgiFromHwnd,
+                ..default!()
+            };
 
-        let cache_path = image_dirs.base.join("cache").with_extension("json");
-        let cache_slc = fs::read(&cache_path)?;
-        let cache: Cache = serde_json::from_slice(&cache_slc)?;
+            (make_native_options(viewport, vulkan_backend_options), None)
+        },
+        GuiKind::MediaBrowser => {
+            let current_exe_dir = CURRENT_EXE_DIR.get().unwrap();
+            let base_images_dir = current_exe_dir.join("images");
+            let grid_images_dir = base_images_dir.join("grid");
+            let details_images_dir = base_images_dir.join("details");
+            let image_dirs = ImageDirs {
+                base: base_images_dir,
+                grid: grid_images_dir,
+                details: details_images_dir
+            };
+            let image_dirs = Box::leak(Box::new(image_dirs));
 
-        if cache.enable_fullscreen {
-            viewport = viewport.with_decorations(true);
-            viewport = viewport.with_fullscreen(true);
-        } else if let Some(extent) = cache.window_inner_extent {
-            viewport = viewport.with_decorations(cache.enable_decorations);
-            viewport = viewport.with_inner_size(extent);
+            let cache_path = image_dirs.base.join("cache").with_extension("json");
+            let cache_slc = fs::read(&cache_path)?;
+            let cache: Cache = serde_json::from_slice(&cache_slc)?;
+
+            if cache.enable_fullscreen {
+                viewport = viewport.with_decorations(true);
+                viewport = viewport.with_fullscreen(true);
+            } else if let Some(extent) = cache.window_inner_extent {
+                viewport = viewport.with_decorations(cache.enable_decorations);
+                viewport = viewport.with_inner_size(extent);
+            }
+
+            let vulkan_backend_options = wgpu::VulkanBackendOptions {
+                swapchain_kind: match cache.swapchain_kind {
+                    SwapchainKind::Native => wgpu::VulkanSwapchainKind::Native,
+                    SwapchainKind::Dxgi => wgpu::VulkanSwapchainKind::DxgiFromHwnd
+                },
+                ..default!()
+            };
+
+            let prep = Some((image_dirs, cache_path, cache));
+
+            (make_native_options(viewport, vulkan_backend_options), prep)
         }
-
-        Some((image_dirs, cache_path, cache))
-    } else {
-        None
     };
-
-    let native_options = make_native_options(viewport);
 
     eframe::run_native(
         "Ogos",
