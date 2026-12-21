@@ -102,7 +102,7 @@ fn deserialize_streams<'de, D>(deserializer: D) -> Result<Streams, D::Error> whe
 #[derive(Clone, Default, Deserialize)]
 struct VideoStream {
     color_transfer: Option<String>,
-    #[serde(rename = "side_data_list", deserialize_with = "deserialize_side_data_list")]
+    #[serde(rename = "side_data_list", default, deserialize_with = "deserialize_side_data_list")]
     side_data: Option<SideData>
 }
 
