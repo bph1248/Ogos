@@ -222,7 +222,7 @@ struct Cache {
     entries: HashMap<PathBuf, CacheEntryInfo>,
     #[cfg(feature = "dev")]
     #[serde(default)]
-    dev: Dev
+    dev: dev::DevCache
 }
 
 #[derive(Serialize, Deserialize)]
@@ -249,22 +249,61 @@ impl<T> FieldVisitor<T> for ClearingVisitor where
 }
 
 #[cfg(feature = "dev")]
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
-struct Dev {
-    #[serde(skip)]
-    open_win: bool,
-    #[serde(skip)]
-    win_contains_pointer: bool,
-    #[serde(skip)]
-    constrain_context_menu_pos: bool,
-    #[serde(skip)]
-    capture_context_menu_pos: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    grid_context_menu_pos: Option<egui::Pos2>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    details_context_menu_pos: Option<egui::Pos2>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    manga_context_menu_pos: Option<egui::Pos2>
+mod dev {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct ContextMenuInfo {
+        pub pos: Option<Extent2dF>,
+        pub text: Extent2dText
+    }
+
+    #[derive(Default, FieldIter)]
+    pub struct ContextMenuInfos {
+        pub grid: ContextMenuInfo,
+        pub details: ContextMenuInfo,
+        pub manga: ContextMenuInfo
+    }
+
+    #[derive(Default)]
+    pub struct Dev {
+        pub open_win: bool,
+        pub win_contains_pointer: bool,
+        pub constrain_context_menu_pos: bool,
+        pub capture_context_menu_pos: bool,
+        pub context_menu_infos: ContextMenuInfos
+    }
+    impl From<DevCache> for Dev {
+        fn from(cache: DevCache) -> Self {
+            Self {
+                context_menu_infos: ContextMenuInfos {
+                    grid: ContextMenuInfo { pos: cache.grid_context_menu_pos, ..default!() },
+                    details: ContextMenuInfo { pos: cache.details_context_menu_pos, ..default!() },
+                    manga: ContextMenuInfo { pos: cache.manga_context_menu_pos, ..default!() }
+                },
+                ..default!()
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Default, Serialize, Deserialize)]
+    pub struct DevCache {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub grid_context_menu_pos: Option<Extent2dF>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub details_context_menu_pos: Option<Extent2dF>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub manga_context_menu_pos: Option<Extent2dF>
+    }
+    impl From<&Dev> for DevCache {
+        fn from(dev: &Dev) -> Self {
+            Self {
+                grid_context_menu_pos: dev.context_menu_infos.grid.pos,
+                details_context_menu_pos: dev.context_menu_infos.details.pos,
+                manga_context_menu_pos: dev.context_menu_infos.manga.pos
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -322,6 +361,14 @@ impl From<Extent2dU> for Extent2dF {
         }
     }
 }
+impl From<egui::Pos2> for Extent2dF {
+    fn from(value: egui::Pos2) -> Self {
+        Self {
+            width: value.x,
+            height: value.y
+        }
+    }
+}
 impl From<egui::Rect> for Extent2dF {
     fn from(value: egui::Rect) -> Self {
         Self {
@@ -375,6 +422,11 @@ impl From<Extent2dF> for Extent2dU {
         }
     }
 }
+impl From<Extent2dF> for egui::Pos2 {
+    fn from(value: Extent2dF) -> Self {
+        egui::pos2(value.width, value.height)
+    }
+}
 impl From<Extent2dF> for egui::Vec2 {
     fn from(value: Extent2dF) -> Self {
         egui::vec2(value.width, value.height)
@@ -394,7 +446,7 @@ struct Extent2dText {
 }
 impl Extent2dText {
     fn add_text_edits(&mut self, ui: &mut egui::Ui, hint: Extent2dF) -> Arr<egui::Response, { Self::FIELD_COUNT }> {
-        self.fields_mut().zip(hint.fields())
+        self.fields_mut().zip2(hint.fields())
             .map(|(bufs, dim)| {
                 bufs.display.clear();
                 write!(bufs.display, "{}", dim).unwrap();
@@ -410,7 +462,7 @@ impl Extent2dText {
 }
 impl CheckReify<'_, { Self::FIELD_COUNT }> for Extent2dText {
     fn check_reify(&mut self, ui: &mut egui::Ui, responses: &Arr<egui::Response, { Self::FIELD_COUNT }>) {
-        for (dim, response) in self.fields_mut().zip_ref(responses) {
+        for (dim, response) in self.fields_mut().zip2_ref(responses) {
             if response.double_clicked() && dim.is_hinting() {
                 dim.reify(ui, response.id);
             }
@@ -1869,7 +1921,8 @@ enum Soul {
     TexId(egui::TextureId)
 }
 
-#[derive(Clone, Copy)]
+#[derive(VarLabels)]
+#[var_labels(suffix(intro_labels = ":"))]
 enum Stage {
     Grid,
     Details,
@@ -3765,7 +3818,7 @@ struct MediaBrowser<'a> {
     error_msg: String,
     frame_count: usize,
     #[cfg(feature = "dev")]
-    dev: Dev
+    dev: dev::Dev
 }
 impl eframe::App for MediaBrowser<'_> {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -3960,7 +4013,7 @@ impl eframe::App for MediaBrowser<'_> {
         };
         self.cache.tags = self.tags.keys().cloned().collect();
         #[cfg(feature = "dev")] {
-            self.cache.dev = self.dev;
+            self.cache.dev = self.dev.ref_into();
         }
 
         let mut grid_entry_tags = vec![Vec::with_capacity(self.tags.len()); self.grid_entries.len()];
@@ -4091,7 +4144,7 @@ impl MediaBrowser<'_> {
             ..default!()
         };
         #[cfg(feature = "dev")]
-        let dev = cache.dev;
+        let dev = cache.dev.into();
 
         let manga_info = MangaInfo {
             scroll_kind: scroll_kind_manga,
@@ -5029,44 +5082,78 @@ impl MediaBrowser<'_> {
 
     #[cfg(feature = "dev")]
     fn dev_win(&mut self, ui: &mut egui::Ui) {
-        let show_grid = |ui: &mut egui::Ui| {
-            ui.label("Grid");
-            if let Some(pos) = self.dev.grid_context_menu_pos {
-                ui.label(format!("{}, {}", pos.x, pos.y));
-            }
-            ui.end_row();
+        if user_requested(ui, Request::OpenDevWin) {
+            self.dev.open_win = !self.dev.open_win;
+        }
 
-            ui.label("Details");
-            if let Some(pos) = self.dev.details_context_menu_pos {
-                ui.label(format!("{}, {}", pos.x, pos.y));
-            }
-            ui.end_row();
+        let dev::Dev {
+            open_win,
+            constrain_context_menu_pos,
+            capture_context_menu_pos,
+            context_menu_infos,
+            ..
+        } = &mut self.dev;
 
-            ui.label("Manga");
-            if let Some(pos) = self.dev.manga_context_menu_pos {
-                ui.label(format!("{}, {}", pos.x, pos.y));
+        let mut show_grid = |ui: &mut egui::Ui, constrain_context_menu_pos: &mut bool| {
+            for (label, dev::ContextMenuInfo { pos, text }) in Arr(Stage::INTRO_LABELS).zip2(context_menu_infos.fields_mut()) {
+                ui.label(label);
+
+                if let Some(pos) = pos.as_mut() {
+                    let edit_resps = text.add_text_edits(ui, *pos);
+                    text.check_reify(ui, &edit_resps);
+
+                    for (resp, dim_val, dim_edit) in edit_resps.zip3(pos.fields_mut(), text.fields_mut().map(|buf| &mut buf.edit)) {
+                        if resp.has_focus() {
+                            let delta = ui.input(|state| {
+                                if state.key_pressed(egui::Key::ArrowUp) {
+                                    return Some(1.)
+                                }
+
+                                if state.key_pressed(egui::Key::ArrowDown) {
+                                    return Some(-1.)
+                                }
+
+                                None
+                            });
+
+                            if let Some(delta) = delta {
+                                *dim_val += delta;
+                                *constrain_context_menu_pos = true;
+                            }
+                        }
+
+                        if resp.lost_focus() && enter_pressed(ui) {
+                            if let Ok(parsed) = dim_edit.parse::<u32>() {
+                                *dim_val = parsed as f32;
+                                *constrain_context_menu_pos = true;
+
+                                dim_edit.clear();
+                            }
+
+                            resp.request_focus();
+                        }
+                    }
+                }
+
+                ui.end_row();
             }
-            ui.end_row();
         };
 
         let show_win = |ui: &mut egui::Ui| {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut self.dev.constrain_context_menu_pos, "Constrain");
-                self.dev.capture_context_menu_pos = ui.button("Capture").clicked();
+                ui.checkbox(constrain_context_menu_pos, "Constrain");
+                *capture_context_menu_pos = ui.button("Capture").clicked();
             });
 
             ui.separator();
 
             egui::Grid::new("grid")
                 .num_columns(2)
-                .show(ui, show_grid);
+                .show(ui, |ui| show_grid(ui, capture_context_menu_pos));
         };
 
-        if user_requested(ui, Request::OpenDevWin) {
-            self.dev.open_win = !self.dev.open_win;
-        }
         let win = egui::Window::new("Dev")
-            .open(&mut self.dev.open_win)
+            .open(open_win)
             .max_width(SUBMENU_WIDTH_LRG)
             .show(ui, show_win);
 
@@ -5475,8 +5562,8 @@ impl MediaBrowser<'_> {
             .close_behavior(close_behaviour);
 
         #[cfg(feature = "dev")]
-        let menu = match self.dev.constrain_context_menu_pos.and(self.dev.manga_context_menu_pos) {
-            Some(pos) => menu.at_position(pos),
+        let menu = match self.dev.constrain_context_menu_pos.and(self.dev.context_menu_infos.manga.pos) {
+            Some(pos) => menu.at_position(pos.into()),
             None => menu
         };
 
@@ -5516,7 +5603,7 @@ impl MediaBrowser<'_> {
 
                 #[cfg(feature = "dev")]
                 if self.dev.capture_context_menu_pos.take() {
-                    self.dev.manga_context_menu_pos = Some(menu.response.rect.min);
+                    self.dev.context_menu_infos.manga.pos = Some(menu.response.rect.min.into());
                 }
             }
             None => {
@@ -6669,8 +6756,8 @@ impl MediaBrowser<'_> {
             .close_behavior(close_behaviour);
 
         #[cfg(feature = "dev")]
-        let single_menu = match self.dev.constrain_context_menu_pos.and(self.dev.grid_context_menu_pos) {
-            Some(pos) => single_menu.at_position(pos),
+        let single_menu = match self.dev.constrain_context_menu_pos.and(self.dev.context_menu_infos.grid.pos) {
+            Some(pos) => single_menu.at_position(pos.into()),
             None => single_menu
         };
 
@@ -6687,7 +6774,7 @@ impl MediaBrowser<'_> {
 
         #[cfg(feature = "dev")]
         if let Some(menu) = single_menu.as_ref() && self.dev.capture_context_menu_pos.take() {
-            self.dev.grid_context_menu_pos = Some(menu.response.rect.min);
+            self.dev.context_menu_infos.grid.pos = Some(menu.response.rect.min.into());
         }
 
         let multi_id = ui.make_persistent_id("multi");
@@ -7303,8 +7390,8 @@ impl MediaBrowser<'_> {
             .close_behavior(close_behaviour);
 
         #[cfg(feature = "dev")]
-        let menu = match self.dev.constrain_context_menu_pos.and(self.dev.details_context_menu_pos) {
-            Some(pos) => menu.at_position(pos),
+        let menu = match self.dev.constrain_context_menu_pos.and(self.dev.context_menu_infos.details.pos) {
+            Some(pos) => menu.at_position(pos.into()),
             None => menu
         };
 
@@ -7327,7 +7414,7 @@ impl MediaBrowser<'_> {
 
         #[cfg(feature = "dev")]
         if let Some(menu) = menu && self.dev.capture_context_menu_pos.take() {
-            self.dev.details_context_menu_pos = Some(menu.response.rect.min);
+            self.dev.context_menu_infos.details.pos = Some(menu.response.rect.min.into());
         }
     }
 

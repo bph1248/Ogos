@@ -222,9 +222,12 @@ pub fn err_loc_sets(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     .into()
 }
 
-const MACRO_SUPPORT_REGULAR_STRUCTS: &str = "Struct must be regular";
-const MACRO_SUPPORT_STRUCTS_ONLY: &str = "Only structs are supported";
-const MACRO_SUPPORT_ANNOTATION_FORM_NAME_VALUE: &str = "Annotation must be of the form 'name = \"value\"'";
+const ERR_DUPLICATE_ATTRIBUTE: &str = "Duplicate attribute";
+const ERR_ENUMS_ONLY: &str = "Only enums are supported";
+const ERR_PATH_FORM_NAME_VALUE: &str = "Path must be of the form 'name = \"value\"'";
+const ERR_PATH_FORM_SUFFIX: &str = "Path must be of the form 'suffix(...)'";
+const ERR_REGULAR_STRUCTS: &str = "Struct must be regular";
+const ERR_STRUCTS_ONLY: &str = "Only structs are supported";
 
 #[proc_macro_derive(FieldCount)]
 pub fn field_count(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
@@ -236,7 +239,7 @@ pub fn field_count(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 
         let field_count = match &input.data {
             Data::Struct(struct_data) => struct_data.fields.len(),
-            _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_STRUCTS_ONLY))
+            _ => return Err(Error::new_spanned(input, ERR_STRUCTS_ONLY))
         };
 
         Ok(quote! {
@@ -260,9 +263,9 @@ pub fn field_iter(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         let fields = match &input.data {
             Data::Struct(struct_data) => match &struct_data.fields {
                 Fields::Named(named_fields) => named_fields,
-                _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_REGULAR_STRUCTS))
+                _ => return Err(Error::new_spanned(input, ERR_REGULAR_STRUCTS))
             },
-            _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_STRUCTS_ONLY))
+            _ => return Err(Error::new_spanned(input, ERR_STRUCTS_ONLY))
         };
 
         let valid_fields = fields.named.iter()
@@ -318,7 +321,7 @@ pub fn field_visit(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         let struct_ident = &input.ident;
         let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
 
-        let mut annotated_field_idents: HashMap<Ident, (Vec<&Ident>, HashSet<&Type>)> = HashMap::new();
+        let mut annotated_field_idents: HashMap<Ident, (Vec<_>, HashSet<_>)> = HashMap::new();
 
         match &input.data {
             Data::Struct(struct_data) => match &struct_data.fields {
@@ -345,13 +348,13 @@ pub fn field_visit(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                                     HashSet::from([field_ty])
                                 ));
                         } else {
-                            return Err(Error::new_spanned(named_fields, MACRO_SUPPORT_ANNOTATION_FORM_NAME_VALUE))
+                            return Err(Error::new_spanned(named_fields, ERR_PATH_FORM_NAME_VALUE))
                         }
                     }
                 },
-                _ => return Err(Error::new_spanned(&struct_data.fields, MACRO_SUPPORT_REGULAR_STRUCTS))
+                _ => return Err(Error::new_spanned(&struct_data.fields, ERR_REGULAR_STRUCTS))
             },
-            _ => return Err(Error::new_spanned(input, MACRO_SUPPORT_STRUCTS_ONLY))
+            _ => return Err(Error::new_spanned(input, ERR_STRUCTS_ONLY))
         }
 
         let method_impls_iter = annotated_field_idents.into_iter()
@@ -370,6 +373,85 @@ pub fn field_visit(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         Ok(quote! {
             impl #impl_generics #struct_ident #ty_generics {
                 #(#method_impls_iter)*
+            }
+        })
+    })
+    .unwrap_or_else(Error::into_compile_error)
+    .into()
+}
+
+#[proc_macro_derive(VarLabels, attributes(var_labels))]
+pub fn var_labels(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+
+    invoke!(-> Result<_> {
+        let enum_ident = &input.ident;
+        let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
+
+        let variant_idents = match &input.data {
+            Data::Enum(enum_data) => enum_data.variants.iter()
+                .map(|variant| &variant.ident)
+                .collect::<Vec<_>>(),
+            _ => return Err(Error::new_spanned(input, ERR_ENUMS_ONLY))
+        };
+        let variant_count = variant_idents.len();
+
+        let mut named_suffixes = HashMap::new();
+
+        for attr in input.attrs.iter()
+            .filter(|attr| attr.path().is_ident("var_labels"))
+        {
+            attr.parse_nested_meta(|meta| {
+                if !meta.path.is_ident("suffix") {
+                    return Err(meta.error(ERR_PATH_FORM_SUFFIX))
+                }
+
+                meta.parse_nested_meta(|meta| {
+                    let name = meta.path.get_ident().ok_or_else(|| meta.error(ERR_PATH_FORM_NAME_VALUE))?;
+                    let name = parse_str::<Ident>(&name.to_string().to_uppercase())?;
+                    let suffix = meta.value().map_err(|_| meta.error(ERR_PATH_FORM_NAME_VALUE))?.parse::<LitStr>()?;
+
+                    if named_suffixes.insert(name, suffix).is_some() {
+                        return Err(meta.error(ERR_DUPLICATE_ATTRIBUTE))
+                    }
+
+                    Ok(())
+                })?;
+
+                Ok(())
+            })?;
+        }
+
+        let variant_names = variant_idents.iter()
+            .map(|variant_ident| variant_ident.to_string());
+        let const_labels = quote! {
+            pub const LABELS: [&'static str; #variant_count] = [
+                #(#variant_names),*
+            ];
+        };
+
+        let suffixed_const_labels = named_suffixes.iter()
+            .map(|(name, suffix)| {
+                let suffixed_variant_names = variant_idents.iter()
+                    .map(|variant_ident| {
+                        let mut variant_name = variant_ident.to_string();
+                        variant_name.push(':');
+
+                        LitStr::new(&variant_name, suffix.span())
+                    });
+
+                quote! {
+                    pub const #name: [&'static str; #variant_count] = [
+                        #(#suffixed_variant_names),*
+                    ];
+                }
+            });
+
+        Ok(quote! {
+            impl #impl_generics #enum_ident #ty_generics {
+                #const_labels
+
+                #(#suffixed_const_labels)*
             }
         })
     })
