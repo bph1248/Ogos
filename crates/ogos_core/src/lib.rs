@@ -107,7 +107,7 @@ impl<T, const N: usize> Arr<T, N> {
         Arr(inner)
     }
 
-    pub fn zip<U>(self, other: Arr<U, N>) -> Arr<(T, U), N> {
+    pub fn zip2<U>(self, other: Arr<U, N>) -> Arr<(T, U), N> {
         let mut t_iter = self.0.into_iter();
         let mut u_iter = other.0.into_iter();
 
@@ -118,7 +118,19 @@ impl<T, const N: usize> Arr<T, N> {
         Arr(inner)
     }
 
-    pub fn zip_ref<U>(self, other: &Arr<U, N>) -> Arr<(T, &U), N> {
+    pub fn zip3<U, V>(self, second: Arr<U, N>, third: Arr<V, N>) -> Arr<(T, U, V), N> {
+        let mut t_iter = self.0.into_iter();
+        let mut u_iter = second.0.into_iter();
+        let mut v_iter = third.0.into_iter();
+
+        let inner = array::from_fn(|_| {
+            (t_iter.next().unwrap(), u_iter.next().unwrap(), v_iter.next().unwrap())
+        });
+
+        Arr(inner)
+    }
+
+    pub fn zip2_ref<U>(self, other: &Arr<U, N>) -> Arr<(T, &U), N> {
         let mut t_iter = self.0.into_iter();
         let mut u_iter = other.0.iter();
 

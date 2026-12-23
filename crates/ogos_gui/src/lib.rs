@@ -78,7 +78,7 @@ const DARK_GRAY: egui::Color32 = egui::Color32::from_gray(27);
 const DEFAULT_FRAME_INNER_MARGIN: f32 = 8.;
 const DETAILS_ENTRY_COUNT: usize = 64;
 const DIM_EDIT_CHAR_LIMIT: usize = 4;
-const DIM_EDIT_DESIRED_WIDTH: f32 = 60.;
+const DIM_EDIT_DESIRED_WIDTH: f32 = 61.;
 const FRAME_INNER_MARGIN: f32 = 15.;
 const GRID_CELL_MARGIN: egui::Margin = egui::Margin { left: 0, right: 30, top: 0, bottom: 30 };
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
@@ -3448,6 +3448,14 @@ fn make_galley(ui: &mut egui::Ui, text: String, text_style: egui::TextStyle) -> 
     ui.painter().layout_no_wrap(text, font_id, text_color)
 }
 
+fn menu_style(style: &mut egui::Style) {
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+    style.visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+}
+
 fn open_media(path: PathBuf, file_kind: FileKind, maintain_sample_rate: bool, override_glsl_shaders: bool, discord_activity_info: Option<DiscordActivityInfo>, discord_display_kind: DiscordDisplayKind, error_sx: mpmc::Sender<String>) {
     thread::spawn(move || {
         invoke!(-> Res<_> {
@@ -5875,19 +5883,19 @@ impl MediaBrowser<'_> {
                 add_pseudo_heading(ui, "Extents");
 
                 egui::Grid::new("grid")
-                    .num_columns(3)
+                    .num_columns(2)
                     .show(ui, |ui| {
                         if !matches!(self.view_kind, ViewKind::Manga) {
                             ui.label("Image:");
 
-                            self.add_cell_extent_edits(ui);
+                            ui.horizontal(|ui| self.add_cell_extent_edits(ui));
 
                             ui.end_row();
                         }
 
                         ui.label("Viewport:");
 
-                        self.add_viewport_extent_edits(ui);
+                        ui.horizontal(|ui| self.add_viewport_extent_edits(ui));
 
                         ui.end_row();
                     });
@@ -6655,7 +6663,7 @@ impl MediaBrowser<'_> {
         let single_menu = egui::Popup::new(single_id, ui.ctx().clone(), egui::PopupAnchor::PointerFixed, cell_resp.layer_id)
             .kind(egui::PopupKind::Menu)
             .layout(egui::Layout::top_down_justified(egui::Align::Min))
-            .style(egui::containers::menu::menu_style)
+            .style(menu_style)
             .gap(0.0)
             .open_memory(single_open_memory)
             .close_behavior(close_behaviour);
@@ -6686,7 +6694,7 @@ impl MediaBrowser<'_> {
         let multi_menu = egui::Popup::new(multi_id, ui.ctx().clone(), egui::PopupAnchor::PointerFixed, cell_resp.layer_id)
             .kind(egui::PopupKind::Menu)
             .layout(egui::Layout::top_down_justified(egui::Align::Min))
-            .style(egui::containers::menu::menu_style)
+            .style(menu_style)
             .gap(0.0)
             .open_memory(multi_open_memory)
             .close_behavior(close_behaviour)
@@ -7500,7 +7508,6 @@ pub fn begin(kind: GuiKind) -> Res<(), { loc_var!(Gui) }> {
                 let factor = 1.5;
 
                 style.spacing.interact_size = (style.spacing.interact_size * factor).round();
-                style.spacing.button_padding = (style.spacing.button_padding * factor).round();
                 style.spacing.item_spacing = (style.spacing.item_spacing * factor).round();
                 style.spacing.icon_spacing = (style.spacing.icon_spacing * factor).round();
                 style.spacing.icon_width = (style.spacing.icon_width * factor).round();
