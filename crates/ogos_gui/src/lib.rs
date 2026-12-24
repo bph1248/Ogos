@@ -179,6 +179,68 @@ impl From<AnimationCache> for AnimationInfo {
     }
 }
 
+mod cache {
+    use super::Cache;
+    use ogos_err::*;
+
+    use const_format::*;
+    use serde::{
+        de::Error as _,
+        *
+    };
+    use serde_json::*;
+    use std::{
+        fs,
+        path::*
+    };
+
+        const MIGRATIONS: [Migration; VERSION] = [];
+    pub const VERSION: usize = 0;
+
+    type Migration = fn(&mut Value);
+
+    #[derive(Serialize)]
+    pub struct Versioned<'a> {
+        pub version: usize,
+        #[serde(flatten)]
+        pub cache: &'a Cache
+    }
+
+    fn v0_to_v1(cache: &mut Value) {
+        let entries = cache["entries"].as_object_mut().unwrap();
+
+        for entry in entries.values_mut() {
+            if let Some(scale_pc) = entry.pointer_mut("/preset/scale_pc") {
+                let old = scale_pc.as_f64().unwrap();
+                let new = (old as u32).into();
+
+                *scale_pc = new;
+            }
+        }
+    }
+
+    pub fn import(path: &Path) -> Res<Cache> {
+        let cache = fs::read(path)?;
+        let mut cache = from_slice::<Value>(&cache)?;
+
+        let version = match cache.get("version") {
+            Some(val) => val.as_u64().ok_or_else(|| Error::custom("cache version is not a uint"))? as usize,
+            None => 0
+        };
+        if version > VERSION {
+            return Err(Error::custom(formatcp!("cache version is greater than {}", VERSION)).into())
+        }
+
+        for migration in MIGRATIONS[version..].iter() {
+            migration(&mut cache);
+        }
+
+        let cache = from_value::<Cache>(cache)?;
+
+        Ok(cache)
+    }
+}
+
 const fn default_grid_cell_size() -> egui::Vec2 { egui::vec2(350., 525.) }
 const fn default_details_cell_size() -> egui::Vec2 { egui::vec2(900., 1350.) }
 const fn default_lookahead() -> usize { 2 }
@@ -4058,11 +4120,18 @@ impl eframe::App for MediaBrowser<'_> {
             );
         }
 
+        let cache_versioned = cache::Versioned {
+            version: cache::VERSION,
+            cache: &self.cache
+        };
         let cache_file = File::options()
             .truncate(true)
             .write(true)
-            .open(&self.cache_path).unwrap();
-        serde_json::to_writer_pretty(cache_file, &self.cache).unwrap();
+            .open(&self.cache_path)
+            .unwrap();
+        cache_file.lock().unwrap();
+
+        serde_json::to_writer_pretty(cache_file, &cache_versioned).unwrap();
     }
 }
 impl MediaBrowser<'_> {
@@ -7553,8 +7622,7 @@ pub fn begin(kind: GuiKind) -> Res<(), { loc_var!(Gui) }> {
             let image_dirs = Box::leak(Box::new(image_dirs));
 
             let cache_path = image_dirs.base.join("cache").with_extension("json");
-            let cache_slc = fs::read(&cache_path)?;
-            let cache: Cache = serde_json::from_slice(&cache_slc)?;
+            let cache = cache::import(&cache_path)?;
 
             if cache.enable_fullscreen {
                 viewport = viewport.with_decorations(true);
