@@ -194,8 +194,8 @@ mod cache {
         path::*
     };
 
-        const MIGRATIONS: [Migration; VERSION] = [];
-    pub const VERSION: usize = 0;
+        const MIGRATIONS: [Migration; VERSION] = [v0_to_v1];
+    pub const VERSION: usize = 1;
 
     type Migration = fn(&mut Value);
 
@@ -950,7 +950,7 @@ struct Manga {
     view: Vec<ViewPageInfo>,
     view_extent: Extent2dF,
     context_menu_open: bool,
-    scale_pc: f32,
+    scale_pc: u32,
     should_restream: Option<egui::Rect>,
     filter: FilterAccel,
     night_light_alpha_pc: f32,
@@ -988,7 +988,7 @@ impl Manga {
         let MangaInfo { scroll_kind, ease_in_out_scroller, spring_damper_scroller, auto_scroller, stop_kinesis } = info;
 
         Self {
-            scale_pc: 100.,
+            scale_pc: 100,
             night_light_tint: egui::Rgba::WHITE,
             white_level_pc: 100.,
             background_level_pc: 100.,
@@ -1064,8 +1064,8 @@ impl Manga {
         }
     }
 
-    fn flag_restream(&mut self, ui: &mut egui::Ui, scale_pc: f32, viewport: egui::Rect) {
-        if scale_pc == 100. && self.scale_pc == 100. {
+    fn flag_restream(&mut self, ui: &mut egui::Ui, scale_pc: u32, viewport: egui::Rect) {
+        if scale_pc == 100 && self.scale_pc == 100 {
             return
         }
 
@@ -1173,7 +1173,7 @@ impl Clone for PollGroup {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct Preset {
-    scale_pc: f32,
+    scale_pc: u32,
     filter: FilterAccel,
     night_light_alpha_pc: f32,
     night_light_tint: egui::Rgba,
@@ -4478,15 +4478,15 @@ impl MediaBrowser<'_> {
                 };
 
                 match self.manga.filter {
-                    FilterAccel::Gpu(GpuFilter::Nearest) if self.manga.scale_pc != 100. => {
+                    FilterAccel::Gpu(GpuFilter::Nearest) if self.manga.scale_pc != 100 => {
                         let iris_info = make_iris_info();
                         self.thread_pool.enqueue_high(|| iris_sampler(iris_info, wgpu::FilterMode::Nearest));
                     },
-                    FilterAccel::Gpu(GpuFilter::Bilinear) if self.manga.scale_pc != 100. => {
+                    FilterAccel::Gpu(GpuFilter::Bilinear) if self.manga.scale_pc != 100 => {
                         let iris_info = make_iris_info();
                         self.thread_pool.enqueue_high(|| iris_sampler(iris_info, wgpu::FilterMode::Linear));
                     },
-                    FilterAccel::Gpu(GpuFilter::Blackman3) if self.manga.scale_pc != 100. => {
+                    FilterAccel::Gpu(GpuFilter::Blackman3) if self.manga.scale_pc != 100 => {
                         let iris_info = make_iris_info();
                         self.thread_pool.enqueue_high(|| iris_blackman(iris_info));
                     },
@@ -5288,7 +5288,7 @@ impl MediaBrowser<'_> {
 
         // Restream
         if let Some(viewport) = self.manga.should_restream.take() {
-            let scale = self.manga.scale_pc / 100.;
+            let scale = self.manga.scale_pc as f32 / 100.;
             let pivot = self.get_pivot();
 
             for page_info in self.manga.view.drain(..) {
@@ -5347,7 +5347,7 @@ impl MediaBrowser<'_> {
                     self.manga.stream.load_after.insert(view_i);
                 }
             }
-            self.stream_manga(ui, self.manga.scale_pc != 100. && matches!(self.manga.filter, FilterAccel::Cpu(_)));
+            self.stream_manga(ui, self.manga.scale_pc != 100 && matches!(self.manga.filter, FilterAccel::Cpu(_)));
         }
 
         // Hide cursor
@@ -5568,7 +5568,7 @@ impl MediaBrowser<'_> {
         self.manga.visible_view = start_visible..end_visible;
 
         if self.update_residence_manga(self.manga.visible_view.clone(), self.manga.view.len()) {
-            self.stream_manga(ui, self.manga.scale_pc != 100. && matches!(self.manga.filter, FilterAccel::Cpu(_)));
+            self.stream_manga(ui, self.manga.scale_pc != 100 && matches!(self.manga.filter, FilterAccel::Cpu(_)));
         }
 
         if self.manga.poll_ready.as_ref().is_some_and(PollGroup::is_ready) {
@@ -5798,12 +5798,12 @@ impl MediaBrowser<'_> {
     }
 
     fn scale_submenu_manga(&mut self, ui: &mut egui::Ui, viewport: egui::Rect) {
-        const SCALE_MIN: f32 = 25.;
-        const SCALE_MAX: f32 = 300.;
+        const SCALE_PC_MIN: u32 = 25;
+        const SCALE_PC_MAX: u32 = 300;
 
         ui.spacing_mut().slider_width = SUBMENU_WIDTH_SML;
 
-        let scale_slider_resp = ui.add(egui::Slider::new(&mut self.manga.scale_pc, SCALE_MIN..=SCALE_MAX)
+        let scale_slider_resp = ui.add(egui::Slider::new(&mut self.manga.scale_pc, SCALE_PC_MIN..=SCALE_PC_MAX)
             .clamping(egui::SliderClamping::Always)
             .fixed_decimals(0)
             .step_by(5.));
@@ -5816,46 +5816,46 @@ impl MediaBrowser<'_> {
 
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
             if ui.button("25").clicked() {
-                self.manga.flag_restream(ui, SCALE_MIN, viewport);
+                self.manga.flag_restream(ui, SCALE_PC_MIN, viewport);
             }
             if ui.button("50").clicked() {
-                self.manga.flag_restream(ui, 50., viewport);
+                self.manga.flag_restream(ui, 50, viewport);
             }
             if ui.button("75").clicked() {
-                self.manga.flag_restream(ui, 75., viewport);
+                self.manga.flag_restream(ui, 75, viewport);
             }
             if ui.button("100").clicked() {
-                self.manga.flag_restream(ui, 100., viewport);
+                self.manga.flag_restream(ui, 100, viewport);
             }
 
             ui.separator();
 
             if ui.button("125").clicked() {
-                self.manga.flag_restream(ui, 125., viewport);
+                self.manga.flag_restream(ui, 125, viewport);
             }
             if ui.button("150").clicked() {
-                self.manga.flag_restream(ui, 150., viewport);
+                self.manga.flag_restream(ui, 150, viewport);
             }
             if ui.button("175").clicked() {
-                self.manga.flag_restream(ui, 175., viewport);
+                self.manga.flag_restream(ui, 175, viewport);
             }
             if ui.button("200").clicked() {
-                self.manga.flag_restream(ui, 200., viewport);
+                self.manga.flag_restream(ui, 200, viewport);
             }
 
             ui.separator();
 
             if ui.button("225").clicked() {
-                self.manga.flag_restream(ui, 225., viewport);
+                self.manga.flag_restream(ui, 225, viewport);
             }
             if ui.button("250").clicked() {
-                self.manga.flag_restream(ui, 250., viewport);
+                self.manga.flag_restream(ui, 250, viewport);
             }
             if ui.button("275").clicked() {
-                self.manga.flag_restream(ui, 275., viewport);
+                self.manga.flag_restream(ui, 275, viewport);
             }
             if ui.button("300").clicked() {
-                self.manga.flag_restream(ui, SCALE_MAX, viewport);
+                self.manga.flag_restream(ui, SCALE_PC_MAX, viewport);
             }
         });
     }
@@ -6679,6 +6679,7 @@ impl MediaBrowser<'_> {
                 stroke_rect(ui, rect, clip_stroke_rect);
             }
 
+            #[allow(clippy::float_cmp)]
             match new_grid_scroll_offset == self.grid_scroll_offset {
                 true =>
                     self.grid_scroll_offset = new_grid_scroll_offset.round(),
