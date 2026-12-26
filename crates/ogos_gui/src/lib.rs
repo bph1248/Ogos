@@ -951,7 +951,7 @@ struct Manga {
     view_extent: Extent2dF,
     context_menu_open: bool,
     scale_pc: u32,
-    should_restream: Option<egui::Rect>,
+    refresh_layout: Option<MangaLayoutInfo>,
     filter: FilterAccel,
     night_light_alpha_pc: f32,
     night_light_tint: egui::Rgba,
@@ -1070,7 +1070,7 @@ impl Manga {
         }
 
         self.scale_pc = scale_pc;
-        self.should_restream = Some(viewport);
+        self.refresh_layout = Some(MangaLayoutInfo { viewport });
 
         ui.close();
     }
@@ -1082,6 +1082,10 @@ struct MangaInfo {
     spring_damper_scroller: SpringDamperScroller,
     auto_scroller: SpringDamperScroller,
     stop_kinesis: bool
+}
+
+struct MangaLayoutInfo {
+    viewport: egui::Rect
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1301,7 +1305,7 @@ impl Scaler {
 struct ScrollAreaInfo {
     scroll_source: ScrollSource,
     drag_by: egui::PointerButton,
-    stop_kinesis: bool,
+    allow_kinesis: bool,
     scroll_offset: egui::Vec2,
     scroll_multiplier: egui::Vec2
 }
@@ -4715,7 +4719,7 @@ impl MediaBrowser<'_> {
 
         self.manga.archive.set(archive);
         self.manga.archive_path.set(archive_path);
-        self.manga.should_restream = Some(self.central_rect);
+        self.manga.refresh_layout = Some(MangaLayoutInfo { viewport: self.central_rect });
         self.manga.poll_ready = Some(PollGroup::new());
         ui.clear_animations();
         self.animation.target = false;
@@ -5286,8 +5290,8 @@ impl MediaBrowser<'_> {
         let dt = get_dt(ui, &self.window);
         let WheelState { wheel_delta_raw, wheel_delta_smoothed } = get_wheel_state(ui);
 
-        // Restream
-        if let Some(viewport) = self.manga.should_restream.take() {
+        // Scale layout
+        let allow_rubber_banding_y = if let Some(MangaLayoutInfo { viewport }) = self.manga.refresh_layout.take() {
             let scale = self.manga.scale_pc as f32 / 100.;
             let pivot = self.get_pivot();
 
@@ -5319,7 +5323,7 @@ impl MediaBrowser<'_> {
                 page_scaled_offset += height_scaled;
             }
             let view_width = self.manga.archive_pages_width.mul(scale).round()
-                .div(2.).ceil().mul(2.); // Avoid subpixel alignment
+                .div(2.).ceil().mul(2.); // Round to a multiple of 2 to avoid subpixel alignment
             self.manga.view_extent = [view_width, page_scaled_offset].into();
 
             let viewport_offset = viewport.top();
@@ -5348,7 +5352,13 @@ impl MediaBrowser<'_> {
                 }
             }
             self.stream_manga(ui, self.manga.scale_pc != 100 && matches!(self.manga.filter, FilterAccel::Cpu(_)));
-        }
+
+            // Disable rubber banding for a frame - when (up)scaling, the new viewport offset will likely overshoot the current scroll area max offset, flinging the viewport back where it came from.
+            // The scroll area will update its max scroll offset once the min size of the content Ui is updated.
+            false
+        } else {
+            true
+        };
 
         // Hide cursor
         if !ui.any_popup_open() &&
@@ -5399,7 +5409,6 @@ impl MediaBrowser<'_> {
                 true => {
                     self.manga.spring_damper_scroller.stop();
                     self.manga.auto_scroll_vel = default!();
-                    self.manga.stop_kinesis = true;
                 },
                 false => {
                     self.manga.auto_scroller.stop();
@@ -5434,7 +5443,7 @@ impl MediaBrowser<'_> {
             ScrollAreaInfo {
                 scroll_source: ScrollSource::NONE,
                 drag_by: egui::PointerButton::Primary,
-                stop_kinesis: self.manga.stop_kinesis.take(),
+                allow_kinesis: false,
                 scroll_offset: [scroll_offset_x_centered, scroll_offset_y].into(),
                 scroll_multiplier: default!()
             }
@@ -5482,7 +5491,7 @@ impl MediaBrowser<'_> {
                     ScrollAreaInfo {
                         scroll_source,
                         drag_by: egui::PointerButton::Primary,
-                        stop_kinesis: self.manga.stop_kinesis.take(),
+                        allow_kinesis: !self.manga.stop_kinesis.take(),
                         scroll_offset: [scroll_offset_x_centered, scroll_offset_y + self.manga.spring_damper_scroller.delta].into(),
                         scroll_multiplier: [1.0, scroll_multiplier].into()
                     }
@@ -5491,7 +5500,7 @@ impl MediaBrowser<'_> {
                     if ui.input(|state| state.pointer.is_decidedly_dragging()) {
                         ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
                     }
-                    let stop_kinesis = self.manga.stop_kinesis.take() || !self.manga.secondary_was_down;
+                    let stop_kinesis = !self.manga.secondary_was_down; // Stop kinesis on first press, else allow while dragging
 
                     let (
                         scroll_source,
@@ -5524,7 +5533,7 @@ impl MediaBrowser<'_> {
                     ScrollAreaInfo {
                         scroll_source,
                         drag_by: egui::PointerButton::Secondary,
-                        stop_kinesis,
+                        allow_kinesis: !stop_kinesis,
                         scroll_offset: self.manga.scroll_offset + [0., self.manga.spring_damper_scroller.delta].into(),
                         scroll_multiplier: [1.0, scroll_multiplier].into()
                     }
@@ -5532,17 +5541,18 @@ impl MediaBrowser<'_> {
             }
         };
 
-        let ScrollAreaInfo { scroll_source, drag_by, stop_kinesis, scroll_offset, scroll_multiplier } = scroll_area_info;
+        let ScrollAreaInfo { scroll_source, drag_by, allow_kinesis, scroll_offset, scroll_multiplier } = scroll_area_info;
         let new_scroll_offset = egui::ScrollArea::both()
             .auto_shrink(false)
             .scroll_source(scroll_source)
             .drag_by(drag_by)
-            .stop_kinesis(stop_kinesis)
+            .kinesis(allow_kinesis)
+            .rubber_banding([false, allow_rubber_banding_y].into())
             .scroll_offset(scroll_offset)
             .horizontal_scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
             .wheel_scroll_multiplier(scroll_multiplier)
             .show_viewport(ui, |ui, viewport| self.show_viewport_manga(ui, viewport))
-            .state.offset;
+            .state.unclamped_offset();
 
         match new_scroll_offset == self.manga.scroll_offset {
             true =>
@@ -5556,7 +5566,10 @@ impl MediaBrowser<'_> {
     }
 
     fn show_viewport_manga(&mut self, ui: &mut egui::Ui, viewport: egui::Rect) {
-        ui.set_min_size([self.manga.view_extent.width.max(self.central_rect.width()), self.manga.view_extent.height].into());
+        ui.set_min_size([
+            self.manga.view_extent.width.at_least(self.central_rect.width()),
+            self.manga.view_extent.height].into()
+        );
         ui.set_clip_rect(self.central_rect);
         ui.spacing_mut().item_spacing = egui::Vec2::splat(0.0);
 
@@ -5809,7 +5822,7 @@ impl MediaBrowser<'_> {
             .step_by(5.));
 
         if scale_slider_resp.drag_stopped() || scale_slider_resp.lost_focus() && enter_pressed(ui) {
-            self.manga.should_restream = Some(viewport);
+            self.manga.refresh_layout = Some(MangaLayoutInfo { viewport });
         }
 
         ui.separator();
@@ -6668,7 +6681,7 @@ impl MediaBrowser<'_> {
                         self.grid_table(ui, row_range.start, max_cell_count, table_row_count, row_cell_count);
                     });
                 })
-                .state.offset.y;
+                .state.unclamped_offset().y;
 
             let clip_stroke_rect = (
                 new_grid_scroll_offset > 0. &&
