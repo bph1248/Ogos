@@ -5268,6 +5268,7 @@ impl MediaBrowser<'_> {
         };
 
         let menu = egui::Popup::context_menu(&background_resp)
+            .style(menu_style)
             .close_behavior(close_behaviour)
             .show(|ui| self.common_grid_submenus(ui));
 
@@ -5641,6 +5642,7 @@ impl MediaBrowser<'_> {
         };
 
         let menu = egui::Popup::context_menu(resp)
+            .style(menu_style)
             .close_behavior(close_behaviour);
 
         #[cfg(feature = "dev")]
@@ -6536,6 +6538,7 @@ impl MediaBrowser<'_> {
                 let tag_button_resp = ui.button(tag.as_ref());
 
                 egui::Popup::context_menu(&tag_button_resp)
+                    .style(menu_style)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         self.tag_win_button_menu_is_open = true;
@@ -7470,6 +7473,7 @@ impl MediaBrowser<'_> {
         };
 
         let menu = egui::Popup::context_menu(total_alloc_resp)
+            .style(menu_style)
             .close_behavior(close_behaviour);
 
         #[cfg(feature = "dev")]
