@@ -93,6 +93,14 @@ macro_rules! shadow {
             $src
         };
     };
+
+    ($src:ident if let $pat:pat = $val:expr => $dst:expr) => {
+        let $src = if let $pat = $val {
+            $dst
+        } else {
+            $src
+        };
+    };
 }
 
 #[repr(transparent)]
