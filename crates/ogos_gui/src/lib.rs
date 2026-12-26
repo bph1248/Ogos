@@ -5639,27 +5639,34 @@ impl MediaBrowser<'_> {
 
         ui.add_space(self.manga.view[start_visible].offset);
 
-        let mut visible_pages_displayable = true;
+        // Wait until all pages are ready to show something
+        let mut visible_pages_are_decisive = true;
         for view_i in self.manga.visible_view.clone() {
             if let ImageStateManga::None = self.manga.view[view_i].image_state {
-                visible_pages_displayable = false;
+                visible_pages_are_decisive = false;
 
                 break
             }
         }
+
+        let mut resp_unions = None::<egui::Response>;
         for view_i in self.manga.visible_view.clone() {
             let page_extent = self.manga.view[view_i].extent;
-            let (alloc_rect, alloc_resp) = ui.allocate_exact_size([ui.min_size().x, page_extent.height].into(), egui::Sense::click());
+            let (page_rect, page_resp) = ui.allocate_exact_size([ui.min_size().x, page_extent.height].into(), egui::Sense::click());
 
-            let image_resp = visible_pages_displayable.and_then(||
-                try_add_image_manga(ui, &mut self.manga.view[view_i].image_state, alloc_rect, self.manga.night_light_tint)
+            let image_resp = visible_pages_are_decisive.and_then(||
+                try_add_image_manga(ui, &mut self.manga.view[view_i].image_state, page_rect, self.manga.night_light_tint)
             );
-            let final_resp = match image_resp {
-                Some(image_resp) => image_resp.union(alloc_resp),
-                None => alloc_resp
-            };
+            shadow!(page_resp if let Some(image_resp) = image_resp => page_resp | image_resp);
 
-            self.context_menu_manga(viewport, &final_resp);
+            match resp_unions.as_mut() {
+                Some(unions) => *unions |= page_resp,
+                None => resp_unions = Some(page_resp)
+            }
+        }
+
+        if let Some(resp_union) = resp_unions {
+            self.context_menu_manga(viewport, resp_union);
         }
 
         // let info = &[
@@ -5678,7 +5685,7 @@ impl MediaBrowser<'_> {
         // });
     }
 
-    fn context_menu_manga(&mut self, viewport: egui::Rect, resp: &egui::Response) {
+    fn context_menu_manga(&mut self, viewport: egui::Rect, resp: egui::Response) {
         let close_behaviour = match resp.clicked_elsewhere() &&
             cfg_select! { feature = "dev" => !self.dev.win_contains_pointer, _ => true }
         {
@@ -5686,7 +5693,7 @@ impl MediaBrowser<'_> {
             false => egui::PopupCloseBehavior::IgnoreClicks
         };
 
-        let menu = egui::Popup::context_menu(resp)
+        let menu = egui::Popup::context_menu(&resp)
             .style(menu_style)
             .close_behavior(close_behaviour);
 
