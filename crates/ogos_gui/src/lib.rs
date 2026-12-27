@@ -7227,8 +7227,6 @@ impl MediaBrowser<'_> {
                 new_tag_edit_resp.request_focus();
             }
 
-            ui.separator();
-
             match self.grid_entries_selection_kind {
                 Some(SelectionKind::Single) => self.grid_cell_single_selection_tags_submenu(ui),
                 Some(SelectionKind::Multi) => self.grid_cell_multi_selection_tags_submenu(ui),
@@ -7238,36 +7236,41 @@ impl MediaBrowser<'_> {
     }
 
     fn grid_cell_single_selection_tags_submenu(&mut self, ui: &mut egui::Ui) {
-        loan!(self.tags, mut tags => {
-            for (tag, set) in tags.iter_mut() { if !set.is_empty() {
-                let mut tag_checked = set.contains(&self.grid_entry_i);
-                let tag_checkbox_resp = ui.checkbox(&mut tag_checked, tag.as_ref());
+        let mut handle_tag_checkbox = |ui: &mut egui::Ui, tag: &Rc<str>, set: &mut BTreeSet<usize>, tag_checked: bool| {
+            match tag_checked {
+                true => _ = set.insert(self.grid_entry_i),
+                false => {
+                    set.remove(&self.grid_entry_i);
+                    if set.is_empty() {
+                        self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Remove });
+                    }
 
-                if tag_checkbox_resp.clicked() {
-                    self.handle_tag_checkbox(ui, tag, set, tag_checked);
+                    let tag_is_active = self.active_tag.as_ref().is_some_and(|active_tag| active_tag == tag);
+                    if tag_is_active {
+                        self.grid_view_pending_op = match set.is_empty() {
+                            true => Some(GridViewOp::Reset),
+                            false => Some(GridViewOp::Refresh)
+                        };
+
+                        ui.close();
+                    }
                 }
-            } }
-        });
-    }
+            }
+        };
 
-    fn handle_tag_checkbox(&mut self, ui: &mut egui::Ui, tag: &Rc<str>, set: &mut BTreeSet<usize>, tag_checked: bool) {
-        match tag_checked {
-            true => _ = set.insert(self.grid_entry_i),
-            false => {
-                set.remove(&self.grid_entry_i);
-                if set.is_empty() {
-                    self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Remove });
-                }
+        let mut separator_pending = true;
+        for (tag, set) in self.tags.iter_mut() {
+            if set.is_empty() { continue }
 
-                let tag_is_active = self.active_tag.as_ref().is_some_and(|active_tag| active_tag == tag);
-                if tag_is_active {
-                    self.grid_view_pending_op = match set.is_empty() {
-                        true => Some(GridViewOp::Reset),
-                        false => Some(GridViewOp::Refresh)
-                    };
+            if separator_pending.take() {
+                ui.separator();
+            }
 
-                    ui.close();
-                }
+            let mut tag_checked = set.contains(&self.grid_entry_i);
+            let tag_checkbox_resp = ui.checkbox(&mut tag_checked, tag.as_ref());
+
+            if tag_checkbox_resp.clicked() {
+                handle_tag_checkbox(ui, tag, set, tag_checked);
             }
         }
     }

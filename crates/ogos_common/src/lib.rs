@@ -212,7 +212,7 @@ impl BoolExt for bool {
     }
 
     fn take(&mut self) -> bool {
-        mem::replace(self, false)
+        mem::take(self)
     }
 }
 
