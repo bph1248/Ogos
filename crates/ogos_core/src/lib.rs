@@ -55,21 +55,26 @@ macro_rules! invoke {
     };
 }
 #[macro_export]
+/// Be careful - if the body returns early, the taken value won't be written back.
 macro_rules! loan {
-    ($src:expr, $dst:ident => $body:tt) => {
-        let $dst = std::mem::take(&mut $src);
+    ($($src:tt).+ as $taken:ident => $body:tt) => {
+        {
+            let $taken = std::mem::take(&mut $($src).+);
 
-        $body
+            $body
 
-        $src = $dst;
+            $($src).+ = $taken;
+        }
     };
 
-    ($src:expr, mut $dst:ident => $body:tt) => {
-        let mut $dst = std::mem::take(&mut $src);
+    ($($src:tt).+ as mut $taken:ident => $body:tt) => {
+        {
+            let mut $taken = std::mem::take(&mut $($src).+);
 
-        $body
+            $body
 
-        $src = $dst;
+            $($src).+ = $taken;
+        }
     };
 }
 #[macro_export]
@@ -418,6 +423,18 @@ impl<F> Into_<F> for F {
 
 pub trait None {
     fn none() -> Self;
+}
+
+pub trait OptionExt<T> {
+    fn or_insert_with<F>(&mut self, f: F) where
+        F: FnOnce() -> T;
+}
+impl<T> OptionExt<T> for Option<T> {
+    fn or_insert_with<F>(&mut self, f: F) where
+        F: FnOnce() -> T
+    {
+        _ = self.get_or_insert_with(f);
+    }
 }
 
 pub trait RectExt {
