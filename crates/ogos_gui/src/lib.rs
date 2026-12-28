@@ -965,7 +965,7 @@ struct Manga {
     archive_pages_width: f32, // Hang on to this to get view width later on when resizing
     view: Vec<ViewPageInfo>,
     view_extent: Extent2dF,
-    context_menu_open: bool,
+    context_menu_is_open: bool,
     scale_pc: u32,
     refresh_layout: Option<MangaLayoutInfo>,
     filter: FilterAccel,
@@ -3806,7 +3806,7 @@ struct MediaBrowser<'a> {
     center_window: bool,
     window_inner_extent: Extent2dF,
     window_windowed_inner_extent: Option<Extent2dF>,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     window_inner_extent_text: Extent2dText, // 'Viewport'
     viewport_focused: bool,
     reactive_mode: ReactiveMode,
@@ -3824,13 +3824,13 @@ struct MediaBrowser<'a> {
     grid_entry_i: usize,
     grid_entries_selection: HashSet<usize>,
     grid_entries_selection_kind: Option<SelectionKind>,
-    grid_background_context_menu_open: bool,
+    grid_background_context_menu_is_open: bool,
     grid_cell_size: egui::Vec2,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     grid_cell_extent_text: Extent2dText, // 'Image'
     grid_cell_space: egui::Vec2,
     grid_cell_strokes: Vec<egui::Rect>,
-    grid_cell_context_menu_open: Option<egui::Id>,
+    grid_cell_context_menu_is_open: Option<egui::Id>,
     grid_cell_tags_menu_multi_selection: HashSet<Rc<str>>,
     grid_scroll_offset: f32,
     /// Indices into [`grid_entries`]
@@ -3838,12 +3838,12 @@ struct MediaBrowser<'a> {
     grid_view_i: usize,
     grid_view_pending_op: Option<GridViewOp>,
     lookahead: usize,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     lookahead_text: TextEditBufs,
     proximity: usize,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     proximity_text: TextEditBufs,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     animation: AnimationInfo,
     residence: Range<usize>,
     stream: Stream,
@@ -3863,14 +3863,15 @@ struct MediaBrowser<'a> {
     details_grid_entry_i: usize,
     details_dir_entries: Vec<DirEntryInfo>,
     details_cell_size: egui::Vec2,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     details_cell_size_text: Extent2dText,
     details_hovered_dir_entry_i: usize,
+    details_context_menu_is_open: bool,
     details_levels: Vec<PathBuf>,
     scroll_kind: ScrollKind,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     ease_in_out_scroller: EaseInOutScroller,
-    #[field_visit = "visit_grid_common_context_menu_text_edits"]
+    #[field_visit = "visit_common_context_menu_text_edits"]
     spring_damper_scroller: SpringDamperScroller,
     maintain_sample_rate: bool,
     override_glsl_shaders: bool,
@@ -3878,7 +3879,9 @@ struct MediaBrowser<'a> {
     discord_app_ids: DiscordAppIds<'a>,
     discord_enabled: bool,
     discord_watching: Watching,
+    #[field_visit = "visit_details_context_menu_text_edits"]
     discord_details_edit: String,
+    #[field_visit = "visit_details_context_menu_text_edits"]
     discord_state_edit: String,
     discord_display_kind: DiscordDisplayKind,
     scaler: Arc<Scaler>,
@@ -4381,12 +4384,12 @@ impl MediaBrowser<'_> {
             grid_entry_i: default!(),
             grid_entries_selection: default!(),
             grid_entries_selection_kind: default!(),
-            grid_background_context_menu_open: default!(),
+            grid_background_context_menu_is_open: default!(),
             grid_cell_size,
             grid_cell_extent_text: default!(),
             grid_cell_space,
             grid_cell_strokes: default!(),
-            grid_cell_context_menu_open: default!(),
+            grid_cell_context_menu_is_open: default!(),
             grid_cell_tags_menu_multi_selection: default!(),
             grid_scroll_offset: default!(),
             grid_view,
@@ -4414,6 +4417,7 @@ impl MediaBrowser<'_> {
             details_cell_size,
             details_cell_size_text: default!(),
             details_hovered_dir_entry_i: default!(),
+            details_context_menu_is_open: default!(),
             details_levels: Vec::with_capacity(16),
             scroll_kind,
             ease_in_out_scroller,
@@ -5314,10 +5318,11 @@ impl MediaBrowser<'_> {
             .close_behavior(close_behaviour)
             .show(|ui| self.common_grid_submenus(ui));
 
-        if menu.is_some() && !self.grid_background_context_menu_open {
-            self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
+        if menu.is_some() && !self.grid_background_context_menu_is_open {
+            self.visit_common_context_menu_text_edits(ClearingVisitor);
         }
-        self.grid_background_context_menu_open = menu.is_some();
+
+        self.grid_background_context_menu_is_open = menu.is_some();
     }
 
     fn central_panel_details(&mut self, ui: &mut egui::Ui) {
@@ -5730,8 +5735,8 @@ impl MediaBrowser<'_> {
         match menu.as_ref() {
             #[cfg_attr(not(feature = "dev"), allow(unused_variables))]
             Some(menu) => {
-                if !self.manga.context_menu_open {
-                    self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
+                if !self.manga.context_menu_is_open {
+                    self.visit_common_context_menu_text_edits(ClearingVisitor);
                     self.manga.visit_context_menu_text_edits(ClearingVisitor);
                 }
 
@@ -5742,13 +5747,13 @@ impl MediaBrowser<'_> {
             }
             None => {
                 // Hide cursor on close
-                if self.manga.context_menu_open && self.manga.should_hide_cursor {
+                if self.manga.context_menu_is_open && self.manga.should_hide_cursor {
                     self.manga.hide_cursor_anchor = Some(now!());
                 }
             }
         }
 
-        self.manga.context_menu_open = menu.is_some();
+        self.manga.context_menu_is_open = menu.is_some();
     }
 
     fn save_submenu_manga(&mut self, ui: &mut egui::Ui) {
@@ -6757,10 +6762,10 @@ impl MediaBrowser<'_> {
                 false => {
                     self.grid_scroll_offset = new_grid_scroll_offset;
 
-                    if self.grid_cell_context_menu_open.is_some() && let Some(SelectionKind::Single) = self.grid_entries_selection_kind {
+                    if self.grid_cell_context_menu_is_open.is_some() && let Some(SelectionKind::Single) = self.grid_entries_selection_kind {
                         self.clear_grid_entries_selection();
 
-                        self.grid_cell_context_menu_open = None;
+                        self.grid_cell_context_menu_is_open = None;
                     }
 
                     egui::Popup::close_all(ui);
@@ -6927,20 +6932,20 @@ impl MediaBrowser<'_> {
 
         // Which menu is open?
         match single_menu.map(|_| single_id).or(multi_menu.map(|_| multi_id)) {
-            Some(menu_id) => if self.grid_cell_context_menu_open.is_none_or(|saved_id| menu_id != saved_id) {
+            Some(menu_id) => if self.grid_cell_context_menu_is_open.is_none_or(|saved_id| menu_id != saved_id) {
                 // Menu is opening or changing cell
                 self.visit_grid_cell_context_menu_text_edits(ClearingVisitor);
-                self.visit_grid_common_context_menu_text_edits(ClearingVisitor);
-                self.grid_cell_context_menu_open = Some(menu_id);
+                self.visit_common_context_menu_text_edits(ClearingVisitor);
+                self.grid_cell_context_menu_is_open = Some(menu_id);
             },
             // Menu was closed on this cell
-            None => if self.grid_cell_context_menu_open.is_some_and(|saved_id| [single_id, multi_id].contains(&saved_id)) {
+            None => if self.grid_cell_context_menu_is_open.is_some_and(|saved_id| [single_id, multi_id].contains(&saved_id)) {
                 // Remove selection
                 if let Some(SelectionKind::Single) = self.grid_entries_selection_kind {
                     self.grid_entries_selection.remove(&self.grid_entry_i);
                 }
 
-                self.grid_cell_context_menu_open = None;
+                self.grid_cell_context_menu_is_open = None;
             }
         }
     }
@@ -7549,7 +7554,7 @@ impl MediaBrowser<'_> {
             ui.add_enabled_ui(!self.details_dir_entries.is_empty(), |ui| {
                 ui.checkbox(&mut self.maintain_sample_rate, "Maintain sample rate");
                 ui.add_enabled(self.enable_override_glsl_shaders_checkbox, egui::Checkbox::new(&mut self.override_glsl_shaders, "Override GLSL shaders"));
-                ui.menu_button("Discord Rich Presence", |ui| self.discord_rich_presence_submenumenu(ui));
+                ui.menu_button("Discord Rich Presence", |ui| self.discord_rich_presence_submenu(ui));
             });
 
             ui.separator();
@@ -7561,13 +7566,22 @@ impl MediaBrowser<'_> {
             exit_button(ui);
         });
 
-        #[cfg(feature = "dev")]
-        if let Some(menu) = menu && self.dev.capture_context_menu_pos.take() {
-            self.dev.context_menu_infos.details.pos = menu.response.rect.min.into();
+        if let Some(menu) = menu.as_ref() {
+            if !self.details_context_menu_is_open {
+                self.visit_details_context_menu_text_edits(ClearingVisitor);
+                self.visit_common_context_menu_text_edits(ClearingVisitor);
+            }
+
+            #[cfg(feature = "dev")]
+            if self.dev.capture_context_menu_pos.take() {
+                self.dev.context_menu_infos.details.pos = menu.response.rect.min.into();
+            }
         }
+
+        self.details_context_menu_is_open = menu.is_some();
     }
 
-    fn discord_rich_presence_submenumenu(&mut self, ui: &mut egui::Ui) {
+    fn discord_rich_presence_submenu(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let can_enable_discord = match self.discord_watching {
                 Watching::Movie => self.discord_app_ids.movies.is_some(),
