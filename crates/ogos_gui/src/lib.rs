@@ -1986,6 +1986,7 @@ enum Request {
     OpenDevWin
 }
 
+#[derive(Clone, Copy)]
 enum SelectionKind {
     Single,
     Multi
@@ -5285,7 +5286,7 @@ impl MediaBrowser<'_> {
     fn central_panel_grid(&mut self, ui: &mut egui::Ui) {
         self.stream_textures_stepped();
 
-        self.tag_win(ui);
+        self.tag_win(ui); // Can mut grid view - must be called first
 
         // Grid view
         let background_resp = ui.scope_builder(
@@ -6582,65 +6583,70 @@ impl MediaBrowser<'_> {
             all_button_resp.highlight();
         }
 
-        loan!(self.tags, tags => {
-            for (tag, set) in tags.iter() { if !set.is_empty() {
-                let tag_button_resp = ui.button(tag.as_ref());
+        let mut tag_button_clicked = None;
+        for (tag, set) in self.tags.iter() {
+            if set.is_empty() { continue }
 
-                egui::Popup::context_menu(&tag_button_resp)
-                    .style(menu_style)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                        self.tag_win_button_menu_is_open = true;
+            let tag_button_resp = ui.button(tag.as_ref());
 
-                        let tag_rename_edit_resp = egui::TextEdit::singleline(&mut self.tag_win_rename_edit)
-                            .hint_text("Rename")
-                            .show(ui)
-                            .response;
+            egui::Popup::context_menu(&tag_button_resp)
+                .style(menu_style)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    self.tag_win_button_menu_is_open = true;
 
-                        tag_rename_edit_resp.request_focus();
+                    let tag_rename_edit_resp = egui::TextEdit::singleline(&mut self.tag_win_rename_edit)
+                        .hint_text("Rename")
+                        .show(ui)
+                        .response;
 
-                        if tag_rename_edit_resp.lost_focus() && enter_pressed(ui) {
-                            if self.tag_win_rename_edit.is_empty() {
-                                tag_rename_edit_resp.request_focus();
-                            } else {
-                                self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Rename });
+                    tag_rename_edit_resp.request_focus();
 
-                                ui.close();
-                            }
-                        }
-
-                        let tag_remove_button_resp = ui.button("Remove");
-                        if tag_remove_button_resp.clicked() {
-                            self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Remove });
+                    if tag_rename_edit_resp.lost_focus() && enter_pressed(ui) {
+                        if self.tag_win_rename_edit.is_empty() {
+                            tag_rename_edit_resp.request_focus();
+                        } else {
+                            self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Rename });
 
                             ui.close();
                         }
-                    })
-                    .inspect(|tag_button_menu| if tag_button_menu.response.should_close() {
-                        self.tag_win_time_stamp = Some(now!());
-                        self.tag_win_button_menu_is_open = false;
-                    });
+                    }
 
-                // Switch tag view
-                if tag_button_resp.clicked() && self.active_tag.as_ref().is_none_or(|active_tag| active_tag != tag) {
-                    self.stream.flatten_drop(self.residence.clone(), &self.grid_view);
-                    populate_grid_view(&mut self.grid_view, &self.grid_entries, set);
+                    let tag_remove_button_resp = ui.button("Remove");
+                    if tag_remove_button_resp.clicked() {
+                        self.tag_win_button_pending_tag_op = Some(PendingTagOp { tag: tag.clone(), op: TagOp::Remove });
 
-                    let ResetResidence { visible_cell_count, .. } = self.reset_residence();
-                    self.stream.flatten_load(self.residence.clone(), 0..visible_cell_count, &self.grid_view);
-                    self.stream(ui);
+                        ui.close();
+                    }
+                })
+                .inspect(|tag_button_menu| if tag_button_menu.response.should_close() {
+                    self.tag_win_time_stamp = Some(now!());
+                    self.tag_win_button_menu_is_open = false;
+                });
 
-                    self.clear_grid_entries_selection();
-                    self.grid_scroll_offset = 0.;
-                    self.active_tag = Some(tag.clone());
-                    self.animation.target = false;
-                }
+            let tag_is_active = matches!(self.active_tag.as_ref(), Some(active_tag) if tag == active_tag);
+            shadow!(tag_button_resp if tag_is_active => tag_button_resp.highlight());
 
-                if let Some(active_tag) = self.active_tag.as_ref() && active_tag == tag {
-                    tag_button_resp.highlight();
-                }
-            } }
-        });
+            // Switch tag view
+            if tag_button_resp.clicked() && !tag_is_active {
+                tag_button_clicked = Some((tag, set));
+            }
+        }
+
+        if let Some((tag, set)) = tag_button_clicked {
+            self.active_tag = Some(tag.clone());
+
+            self.stream.flatten_drop(self.residence.clone(), &self.grid_view);
+            populate_grid_view(&mut self.grid_view, &self.grid_entries, set);
+
+            let ResetResidence { visible_cell_count, .. } = self.reset_residence();
+            self.stream.flatten_load(self.residence.clone(), 0..visible_cell_count, &self.grid_view);
+            self.stream(ui);
+
+            self.clear_grid_entries_selection();
+            self.grid_scroll_offset = 0.;
+            self.animation.target = false;
+        }
     }
 
     fn grid_view(&mut self, ui: &mut egui::Ui) {
@@ -7227,11 +7233,10 @@ impl MediaBrowser<'_> {
                 new_tag_edit_resp.request_focus();
             }
 
-            match self.grid_entries_selection_kind {
-                Some(SelectionKind::Single) => self.grid_cell_single_selection_tags_submenu(ui),
-                Some(SelectionKind::Multi) => self.grid_cell_multi_selection_tags_submenu(ui),
-                _ => ()
-            }
+            if let Some(kind) = self.grid_entries_selection_kind { match kind {
+                SelectionKind::Single => self.grid_cell_single_selection_tags_submenu(ui),
+                SelectionKind::Multi => self.grid_cell_multi_selection_tags_submenu(ui)
+            } }
         });
     }
 
@@ -7276,14 +7281,25 @@ impl MediaBrowser<'_> {
     }
 
     fn grid_cell_multi_selection_tags_submenu(&mut self, ui: &mut egui::Ui) {
-        let add_button_resp = ui.add_enabled(!self.grid_cell_tags_menu_multi_selection.is_empty(), egui::Button::new("Add"));
-        let remove_button_resp = ui.add_enabled(!self.grid_cell_tags_menu_multi_selection.is_empty(), egui::Button::new("Remove"));
+        struct Resps {
+            add_button: egui::Response,
+            remove_button: egui::Response
+        }
+        let mut tag_manipulation_button_resps = None::<Resps>;
 
-        ui.separator();
+        let mut tag_manipulation_buttons_pending = true;
+        for (tag, set) in self.tags.iter() {
+            if set.is_empty() { continue }
 
-        for (tag, set) in self.tags.iter()
-            .filter(|(_, set)| !set.is_empty())
-        {
+            if tag_manipulation_buttons_pending.take() {
+                tag_manipulation_button_resps.or_insert_with(|| Resps {
+                    add_button: ui.add_enabled(!self.grid_cell_tags_menu_multi_selection.is_empty(), egui::Button::new("Add")),
+                    remove_button: ui.add_enabled(!self.grid_cell_tags_menu_multi_selection.is_empty(), egui::Button::new("Remove"))
+                });
+
+                ui.separator();
+            }
+
             let mut tag_checked = self.grid_cell_tags_menu_multi_selection.contains(tag);
             let selected_entry_is_tagged = self.grid_entries_selection.iter().any(|grid_entry_i| set.contains(grid_entry_i));
             let indeterminate = !tag_checked && selected_entry_is_tagged;
@@ -7300,17 +7316,17 @@ impl MediaBrowser<'_> {
             }
         }
 
-        if add_button_resp.clicked() {
-            for tag in self.grid_cell_tags_menu_multi_selection.drain() {
-                let set = self.tags.get_mut(&tag).unwrap();
+        if let Some(resps) = tag_manipulation_button_resps.as_ref() {
+            if resps.add_button.clicked() {
+                for tag in self.grid_cell_tags_menu_multi_selection.drain() {
+                    let set = self.tags.get_mut(&tag).unwrap();
 
-                set.extend(self.grid_entries_selection.iter());
+                    set.extend(self.grid_entries_selection.iter());
+                }
             }
-        }
 
-        if remove_button_resp.clicked() {
-            loan!(self.grid_cell_tags_menu_multi_selection, mut checked_tags => {
-                for tag in checked_tags.drain() {
+            if resps.remove_button.clicked() {
+                for tag in self.grid_cell_tags_menu_multi_selection.drain() {
                     let set = self.tags.get_mut(&tag).unwrap();
 
                     for grid_entry_i in self.grid_entries_selection.iter() {
@@ -7330,7 +7346,7 @@ impl MediaBrowser<'_> {
                         ui.close();
                     }
                 }
-            });
+            }
         }
     }
 
