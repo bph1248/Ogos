@@ -19,7 +19,7 @@ const_format = { version = "0.2.34", default-features = false }
 crossbeam = "0.8.4"
 derive_more = { version = "2.1.1", default-features = false, features = ["into_iterator"] }
 discord-rich-presence = "1.0.0"
-eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu"] }
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "wgpu"] }
 egui = { version = "0.38.1", default-features = false, features = ["experimental", "serde"] }
 egui_extras = { version = "0.38.1", default-features = false }
 fast_image_resize = { version = "6.0.0", features = ["image"] }
