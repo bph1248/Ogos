@@ -699,6 +699,12 @@ struct GridViewCellCounts {
     max: usize
 }
 
+#[derive(Default)]
+struct HideCursor {
+    anchor_time: Option<Instant>,
+    state: HideCursorState
+}
+
 #[derive(FieldCount)]
 struct ImageDirs {
     base: PathBuf,
@@ -965,14 +971,20 @@ struct Manga {
     archive_pages_width: f32, // Hang on to this to get view width later on when resizing
     view: Vec<ViewPageInfo>,
     view_extent: Extent2dF,
+    visible_view: Range<usize>,
     context_menu_is_open: bool,
-    scale_pc: u32,
-    refresh_layout: Option<MangaLayoutInfo>,
-    filter: FilterAccel,
+    remember_settings: bool,
+    enable_hide_cursor: Option<HideCursor>,
+    hide_cursor_after: f32,
+    hide_cursor_dead_zone: f32,
+    secondary_drag_anchor_pos: egui::Pos2,
     night_light_alpha_pc: f32,
     night_light_tint: egui::Rgba,
     white_level_pc: f32,
     background_level_pc: f32,
+    scale_pc: u32,
+    filter: FilterAccel,
+    scroll_mode: ScrollMode,
     scroll_kind: ScrollKind,
     scroll_offset: egui::Vec2,
     scroll_offset_y_anchor: Option<f32>,
@@ -983,18 +995,10 @@ struct Manga {
     spring_damper_scroller: SpringDamperScroller,
     #[field_visit = "visit_context_menu_text_edits"]
     auto_scroller: SpringDamperScroller,
-    enable_auto_scroll: bool,
     auto_scroll_vel: f32,
-    cursor_visibility: CursorVisibility,
-    should_hide_cursor: bool,
-    hide_cursor_after: f32,
-    hide_cursor_anchor: Option<Instant>,
-    hide_cursor_dead_zone: f32,
-    remember_settings: bool,
-    secondary_was_down: bool,
+    refresh_layout: Option<MangaLayoutInfo>,
     stop_kinesis: bool,
     residence: Range<usize>,
-    visible_view: Range<usize>,
     stream: Stream,
     poll_ready: Option<PollGroup>,
     to_thanatos: LateInit<mpmc::Sender<Soul>>
@@ -1004,16 +1008,16 @@ impl Manga {
         let MangaInfo { scroll_kind, ease_in_out_scroller, spring_damper_scroller, auto_scroller, stop_kinesis } = info;
 
         Self {
-            scale_pc: 100,
+            hide_cursor_after: 1.,
+            hide_cursor_dead_zone: 50.,
             night_light_tint: egui::Rgba::WHITE,
             white_level_pc: 100.,
             background_level_pc: 100.,
+            scale_pc: 100,
             scroll_kind,
             ease_in_out_scroller,
             spring_damper_scroller,
             auto_scroller,
-            hide_cursor_after: 1.,
-            hide_cursor_dead_zone: 50.,
             stop_kinesis,
             ..default!()
         }
@@ -1050,7 +1054,7 @@ impl Manga {
             night_light_tint,
             white_level_pc,
             background_level_pc,
-            should_hide_cursor,
+            enable_hide_cursor,
             hide_cursor_after,
             hide_cursor_dead_zone
         } = *preset;
@@ -1061,7 +1065,7 @@ impl Manga {
         self.night_light_tint = night_light_tint;
         self.white_level_pc = white_level_pc;
         self.background_level_pc = background_level_pc;
-        self.should_hide_cursor = should_hide_cursor;
+        self.enable_hide_cursor = enable_hide_cursor.then_some(default!());
         self.hide_cursor_after = hide_cursor_after;
         self.hide_cursor_dead_zone = hide_cursor_dead_zone;
     }
@@ -1074,7 +1078,7 @@ impl Manga {
             night_light_tint: self.night_light_tint,
             white_level_pc: self.white_level_pc,
             background_level_pc: self.background_level_pc,
-            should_hide_cursor: self.should_hide_cursor,
+            enable_hide_cursor: self.enable_hide_cursor.is_some(),
             hide_cursor_after: self.hide_cursor_after,
             hide_cursor_dead_zone: self.hide_cursor_dead_zone
         }
@@ -1163,6 +1167,19 @@ struct Pivot {
     page_inset_pc: f32
 }
 
+#[derive(Default)]
+struct PointerState {
+    hover_pos: Option<egui::Pos2>,
+    pointer_moved: bool,
+    primary_down: bool,
+    secondary_down: bool,
+    primary_pressed: bool,
+    secondary_pressed: bool,
+    middle_pressed: bool,
+    secondary_released: bool,
+    extra2_released: bool
+}
+
 pub struct PollGroup {
     count: Arc<AtomicUsize>,
 }
@@ -1199,7 +1216,8 @@ struct Preset {
     night_light_tint: egui::Rgba,
     white_level_pc: f32,
     background_level_pc: f32,
-    should_hide_cursor: bool,
+    #[serde(alias = "should_hide_cursor")]
+    enable_hide_cursor: bool,
     hide_cursor_after: f32,
     hide_cursor_dead_zone: f32
 }
@@ -1334,7 +1352,7 @@ struct ShouldScale {
 impl ShouldScale {
     #[allow(clippy::trivially_copy_pass_by_ref)]
     fn is_false(&self) -> bool {
-        !self.grid  && !self.details
+        !self.grid && !self.details
     }
 }
 
@@ -1829,23 +1847,6 @@ enum BaseImageKind {
     Cached
 }
 
-enum ButtonState {
-    Up,
-    Down
-}
-impl ButtonState {
-    fn new(is_down: bool) -> Self {
-        if is_down { Self::Down } else { Self::Up }
-    }
-}
-
-#[derive(Default)]
-enum CursorVisibility {
-    #[default]
-    Visible,
-    Hidden { anchor_pos: egui::Pos2 }
-}
-
 enum ImageOpSync {
     Scale {
         base_lock: Arc<Mutex<()>>,
@@ -1916,6 +1917,13 @@ pub enum GuiKind {
     MediaBrowser
 }
 
+#[derive(Default)]
+enum HideCursorState {
+    #[default]
+    Waiting,
+    Hiding { anchor_pos: egui::Pos2 }
+}
+
 #[derive(Clone, Copy)]
 enum ImageKind {
     Jpeg,
@@ -1984,6 +1992,21 @@ enum Request {
     GoBack,
     #[cfg(feature = "dev")]
     OpenDevWin
+}
+
+#[derive(Clone, Copy, Default)]
+enum ScrollMode {
+    Auto,
+    #[default]
+    Normal
+}
+impl ScrollMode {
+    fn toggle(&mut self) {
+        match self {
+            Self::Auto => *self = Self::Normal,
+            Self::Normal => *self = Self::Auto
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2822,6 +2845,36 @@ fn get_dt(ui: &mut egui::Ui, window: &Arc<Window>) -> f32 {
         true => ui.input(|state| state.unstable_dt),
         false => 1. / get_refresh_rate(window) as f32
     }
+}
+
+fn get_pointer_state(ui: &mut egui::Ui) -> PointerState {
+    let mut pointer_state = PointerState::default();
+
+    ui.input(|state| {
+        pointer_state.hover_pos = state.pointer.hover_pos();
+        pointer_state.pointer_moved = state.pointer.delta() != egui::Vec2::ZERO;
+        pointer_state.primary_down = state.pointer.primary_down();
+        pointer_state.secondary_down = state.pointer.secondary_down();
+
+        for event in state.pointer.pointer_events.iter() {
+            match event {
+                egui::input_state::PointerEvent::Pressed { button, .. } => match button {
+                    egui::PointerButton::Primary => pointer_state.primary_pressed = true,
+                    egui::PointerButton::Secondary => pointer_state.secondary_pressed = true,
+                    egui::PointerButton::Middle => pointer_state.middle_pressed = true,
+                    _ => ()
+                },
+                egui::input_state::PointerEvent::Released { button, .. } => match button {
+                    egui::PointerButton::Secondary => pointer_state.secondary_released = true,
+                    egui::PointerButton::Extra2 => pointer_state.extra2_released = true,
+                    _ => ()
+                }
+                _ => ()
+            }
+        }
+
+        pointer_state
+    })
 }
 
 fn get_wheel_state(ui: &mut egui::Ui) -> WheelState {
@@ -5335,9 +5388,6 @@ impl MediaBrowser<'_> {
     fn central_panel_manga(&mut self, ui: &mut egui::Ui) {
         self.stream_textures_stepped();
 
-        let dt = get_dt(ui, &self.window);
-        let WheelState { wheel_delta_raw, wheel_delta_smoothed } = get_wheel_state(ui);
-
         // Scale layout
         let allow_rubber_banding_y = if let Some(MangaLayoutInfo { viewport }) = self.manga.refresh_layout.take() {
             let scale = self.manga.scale_pc as f32 / 100.;
@@ -5408,183 +5458,203 @@ impl MediaBrowser<'_> {
             true
         };
 
-        // Hide cursor
-        if !ui.any_popup_open() &&
-            let Some(anchor_time) = self.manga.hide_cursor_anchor.as_mut() &&
-            let Some(hover_pos) = ui.input(|state| state.pointer.hover_pos())
-        {
-            let cursor_moved = ui.input(|state| state.pointer.delta().length()) > 0.;
+        let dt = get_dt(ui, &self.window);
+        let WheelState {
+            wheel_delta_raw,
+            wheel_delta_smoothed
+        } = get_wheel_state(ui);
+        let PointerState {
+            hover_pos,
+            pointer_moved,
+            primary_down,
+            secondary_down,
+            primary_pressed,
+            secondary_pressed,
+            middle_pressed,
+            secondary_released,
+            extra2_released
+        } = get_pointer_state(ui);
 
-            match self.manga.cursor_visibility {
-                CursorVisibility::Visible => {
-                    if cursor_moved {
+        // Hide cursor
+        let check_hide_cursor = !(primary_down || secondary_down) && !ui.any_popup_open();
+        if check_hide_cursor &&
+            let Some(HideCursor { anchor_time: Some(anchor_time), state }) = self.manga.enable_hide_cursor.as_mut() &&
+            let Some(hover_pos) = hover_pos
+        {
+            match state {
+                HideCursorState::Waiting => {
+                    if pointer_moved {
                         *anchor_time = now!();
                     } else {
                         let elapsed = anchor_time.elapsed().as_secs_f32();
-                        let remaining = self.manga.hide_cursor_after.sub(elapsed).max(0.);
+                        let remaining = self.manga.hide_cursor_after.sub(elapsed).at_least(0.);
 
-                        if remaining == 0. { // Timeout - hide cursor
+                        // Timeout - hide cursor
+                        if remaining == 0. {
                             ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
 
-                            self.manga.cursor_visibility = CursorVisibility::Hidden { anchor_pos: hover_pos };
+                            *state = HideCursorState::Hiding { anchor_pos: hover_pos };
                         } else {
                             ui.request_repaint_after_secs(remaining);
                         }
                     }
                 },
-                CursorVisibility::Hidden { anchor_pos } => {
-                    if cursor_moved {
-                        let cursor_delta = hover_pos.sub(anchor_pos).length();
+                HideCursorState::Hiding { anchor_pos } => {
+                    if pointer_moved {
+                        let anchor_delta = hover_pos.sub(*anchor_pos).length();
 
-                        if cursor_delta > self.manga.hide_cursor_dead_zone {
+                        if anchor_delta > self.manga.hide_cursor_dead_zone {
                             ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
 
                             *anchor_time = now!();
-                            self.manga.cursor_visibility = CursorVisibility::Visible;
+                            *state = HideCursorState::Waiting;
                         }
-                    } else { // Snap cursor back to anchor
-                        ui.send_viewport_cmd(egui::ViewportCommand::CursorPosition(anchor_pos));
+                    } else {
+                        // Snap cursor back to anchor
+                        ui.send_viewport_cmd(egui::ViewportCommand::CursorPosition(*anchor_pos));
                     }
                 }
             }
         }
 
-        // Toggle auto scroll
-        if ui.input(|state| state.pointer.button_pressed(egui::PointerButton::Middle)) {
-            self.manga.enable_auto_scroll = !self.manga.enable_auto_scroll;
+        // Bookmark
+        if let Some(scroll_offset_y) = self.manga.go_to_scroll_offset_y.take() {
+            self.manga.scroll_offset.y = scroll_offset_y;
+        }
 
-            match self.manga.enable_auto_scroll {
-                true => {
+        // Snap to top of first visible page
+        if extra2_released {
+            let delta = self.manga.scroll_offset.y - self.manga.view[self.manga.visible_view.start].offset;
+
+            self.manga.spring_damper_scroller.step_mul(ui, dt, delta, 1.);
+        }
+
+        // Toggle scroll mode
+        if middle_pressed {
+            self.manga.scroll_mode.toggle();
+
+            match self.manga.scroll_mode {
+                ScrollMode::Auto => {
                     self.manga.spring_damper_scroller.stop();
                     self.manga.auto_scroll_vel = default!();
                 },
-                false => {
+                ScrollMode::Normal => {
                     self.manga.auto_scroller.stop();
                 }
             }
         }
 
-        let scroll_offset_x_centered = self.manga.view_extent.width.sub(self.central_rect.width()).div_euclid(2.).max(0.);
-        let secondary_state = ButtonState::new(
-            ui.input(|state|state.pointer.button_down(egui::PointerButton::Secondary))
-        );
+        let scroll_offset_x_centered = self.manga.view_extent.width.sub(self.central_rect.width()).div_euclid(2.).at_least(0.);
+        let scroll_area_info = match self.manga.scroll_mode {
+            ScrollMode::Auto => {
+                self.manga.auto_scroller.step(ui, dt, wheel_delta_raw);
+                self.manga.auto_scroll_vel += self.manga.auto_scroller.delta;
 
-        let scroll_area_info = if self.manga.enable_auto_scroll {
-            self.manga.auto_scroller.step(ui, dt, wheel_delta_raw);
-            self.manga.auto_scroll_vel += self.manga.auto_scroller.delta;
+                if secondary_pressed && self.manga.auto_scroll_vel.is_sign_positive() ||
+                    primary_pressed && self.manga.auto_scroll_vel.is_sign_negative()
+                {
+                    self.manga.auto_scroll_vel *= -1.;
+                }
 
-            if ui.input(|state| state.pointer.secondary_pressed()) && self.manga.auto_scroll_vel.is_sign_positive() ||
-                ui.input(|state| state.pointer.primary_pressed()) && self.manga.auto_scroll_vel.is_sign_negative()
-            {
-                self.manga.auto_scroll_vel *= -1.;
-            }
+                let max_scroll_offset = self.manga.view_extent.height - self.central_rect.height();
+                let scroll_offset_y = (self.manga.scroll_offset.y + dt * self.manga.auto_scroll_vel).clamp(0., max_scroll_offset);
 
-            let max_scroll_offset = self.manga.view_extent.height - self.central_rect.height();
-            let scroll_offset_y = (self.manga.scroll_offset.y + dt * self.manga.auto_scroll_vel).clamp(0., max_scroll_offset);
+                if [0., max_scroll_offset].contains(&self.manga.scroll_offset.y) {
+                    self.manga.auto_scroll_vel = default!();
+                }
 
-            if [0., max_scroll_offset].contains(&self.manga.scroll_offset.y) {
-                self.manga.auto_scroll_vel = default!();
-            }
+                ui.request_repaint();
 
-            ui.request_repaint();
-
-            ScrollAreaInfo {
-                scroll_source: ScrollSource::NONE,
-                drag_by: egui::PointerButton::Primary,
-                allow_kinesis: false,
-                scroll_offset: [scroll_offset_x_centered, scroll_offset_y].into(),
-                scroll_multiplier: default!()
-            }
-        } else {
-            // Bookmark
-            if let Some(scroll_offset_y) = self.manga.go_to_scroll_offset_y.take() {
-                self.manga.scroll_offset.y = scroll_offset_y;
-            }
-
-            // Snap to top of first visible page
-            if ui.input(|state| state.pointer.button_released(egui::PointerButton::Extra2)) {
-                let delta = self.manga.scroll_offset.y - self.manga.view[self.manga.visible_view.start].offset;
-
-                self.manga.spring_damper_scroller.step_mul(ui, dt, delta, 1.);
-            }
-
-            match secondary_state {
-                ButtonState::Up => {
-                    if self.manga.secondary_was_down.take() {
-                        ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
-                    }
-
-                    let (
-                        scroll_source,
-                        scroll_multiplier
-                    ) = match self.manga.scroll_kind {
-                        ScrollKind::EaseInOut => {
-                            (
-                                ScrollSource::ALL,
-                                self.manga.ease_in_out_scroller.multiplier
-                            )
-                        },
-                        ScrollKind::SpringDamper => {
-                            let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
-                            self.manga.spring_damper_scroller.step(ui, dt, delta);
-
-                            (
-                                ScrollSource::DRAG | ScrollSource::SCROLL_BAR,
-                                self.manga.spring_damper_scroller.multiplier
-                            )
+                ScrollAreaInfo {
+                    scroll_source: ScrollSource::NONE,
+                    drag_by: egui::PointerButton::Primary,
+                    allow_kinesis: false,
+                    scroll_offset: [scroll_offset_x_centered, scroll_offset_y].into(),
+                    scroll_multiplier: default!()
+                }
+            },
+            ScrollMode::Normal if secondary_down => {
+                if let Some(hover_pos) = hover_pos {
+                    match secondary_pressed {
+                        // Begin drag
+                        true => self.manga.secondary_drag_anchor_pos = hover_pos,
+                        // Dragging
+                        false => if hover_pos != self.manga.secondary_drag_anchor_pos {
+                            ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
                         }
-                    };
-                    let scroll_offset_y = self.manga.scroll_offset_y_anchor.take().unwrap_or(self.manga.scroll_offset.y);
-
-                    ScrollAreaInfo {
-                        scroll_source,
-                        drag_by: egui::PointerButton::Primary,
-                        allow_kinesis: !self.manga.stop_kinesis.take(),
-                        scroll_offset: [scroll_offset_x_centered, scroll_offset_y + self.manga.spring_damper_scroller.delta].into(),
-                        scroll_multiplier: [1.0, scroll_multiplier].into()
                     }
-                },
-                ButtonState::Down => {
-                    if ui.input(|state| state.pointer.is_decidedly_dragging()) {
-                        ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
-                    }
-                    let stop_kinesis = !self.manga.secondary_was_down; // Stop kinesis on first press, else allow while dragging
+                }
 
-                    let (
-                        scroll_source,
-                        scroll_multiplier
-                    ) = match self.manga.scroll_kind {
-                        ScrollKind::EaseInOut => {
-                            (
-                                ScrollSource::DRAG | ScrollSource::MOUSE_WHEEL,
-                                self.manga.ease_in_out_scroller.multiplier
-                            )
-                        }
-                        ScrollKind::SpringDamper => {
-                            match stop_kinesis {
-                                true => self.manga.spring_damper_scroller.stop(),
-                                false => {
-                                    let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
-                                    self.manga.spring_damper_scroller.step(ui, dt, delta);
-                                }
+                self.manga.stop_kinesis |= secondary_pressed;
+                let (
+                    scroll_source,
+                    scroll_multiplier
+                ) = match self.manga.scroll_kind {
+                    ScrollKind::EaseInOut => {
+                        (
+                            ScrollSource::DRAG | ScrollSource::MOUSE_WHEEL,
+                            self.manga.ease_in_out_scroller.multiplier
+                        )
+                    }
+                    ScrollKind::SpringDamper => {
+                        match self.manga.stop_kinesis {
+                            true => self.manga.spring_damper_scroller.stop(),
+                            false => {
+                                let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
+                                self.manga.spring_damper_scroller.step(ui, dt, delta);
                             }
-
-                            (
-                                ScrollSource::DRAG,
-                                self.manga.spring_damper_scroller.multiplier
-                            )
                         }
-                    };
-                    self.manga.scroll_offset_y_anchor.get_or_insert(self.manga.scroll_offset.y.round());
-                    self.manga.secondary_was_down = true;
 
-                    ScrollAreaInfo {
-                        scroll_source,
-                        drag_by: egui::PointerButton::Secondary,
-                        allow_kinesis: !stop_kinesis,
-                        scroll_offset: self.manga.scroll_offset + [0., self.manga.spring_damper_scroller.delta].into(),
-                        scroll_multiplier: [1.0, scroll_multiplier].into()
+                        (
+                            ScrollSource::DRAG,
+                            self.manga.spring_damper_scroller.multiplier
+                        )
                     }
+                };
+                self.manga.scroll_offset_y_anchor.get_or_insert(self.manga.scroll_offset.y.round());
+
+                ScrollAreaInfo {
+                    scroll_source,
+                    drag_by: egui::PointerButton::Secondary,
+                    allow_kinesis: !self.manga.stop_kinesis.take(),
+                    scroll_offset: self.manga.scroll_offset + [0., self.manga.spring_damper_scroller.delta].into(),
+                    scroll_multiplier: [1.0, scroll_multiplier].into()
+                }
+            },
+            ScrollMode::Normal => {
+                if secondary_released && self.manga.enable_hide_cursor.is_none() {
+                    ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
+
+                }
+
+                let (
+                    scroll_source,
+                    scroll_multiplier
+                ) = match self.manga.scroll_kind {
+                    ScrollKind::EaseInOut => {
+                        (
+                            ScrollSource::ALL,
+                            self.manga.ease_in_out_scroller.multiplier
+                        )
+                    },
+                    ScrollKind::SpringDamper => {
+                        let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
+                        self.manga.spring_damper_scroller.step(ui, dt, delta);
+
+                        (
+                            ScrollSource::DRAG | ScrollSource::SCROLL_BAR,
+                            self.manga.spring_damper_scroller.multiplier
+                        )
+                    }
+                };
+                let scroll_offset_y = self.manga.scroll_offset_y_anchor.take().unwrap_or(self.manga.scroll_offset.y);
+
+                ScrollAreaInfo {
+                    scroll_source,
+                    drag_by: egui::PointerButton::Primary,
+                    allow_kinesis: !self.manga.stop_kinesis.take(),
+                    scroll_offset: [scroll_offset_x_centered, scroll_offset_y + self.manga.spring_damper_scroller.delta].into(),
+                    scroll_multiplier: [1.0, scroll_multiplier].into()
                 }
             }
         };
@@ -5707,10 +5777,10 @@ impl MediaBrowser<'_> {
         shadow!(menu if self.dev.constrain_context_menu_pos => menu.at_position(self.dev.context_menu_infos.manga.pos.into()));
 
         let menu = menu.show(|ui| {
-            if let CursorVisibility::Hidden { .. } = self.manga.cursor_visibility {
+            if let Some(hide_cursor) = self.manga.enable_hide_cursor.as_mut() {
                 ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
 
-                self.manga.cursor_visibility = CursorVisibility::Visible;
+                hide_cursor.state = HideCursorState::Waiting;
             }
 
             ui.menu_button("Save", |ui| self.save_submenu_manga(ui));
@@ -5747,8 +5817,9 @@ impl MediaBrowser<'_> {
             }
             None => {
                 // Hide cursor on close
-                if self.manga.context_menu_is_open && self.manga.should_hide_cursor {
-                    self.manga.hide_cursor_anchor = Some(now!());
+                if self.manga.context_menu_is_open && let Some(hide_cursor) = self.manga.enable_hide_cursor.as_mut() {
+                    hide_cursor.anchor_time = Some(now!());
+                    hide_cursor.state = HideCursorState::Waiting;
                 }
             }
         }
@@ -5798,21 +5869,20 @@ impl MediaBrowser<'_> {
     }
 
     fn cursor_submenu_manga(&mut self, ui: &mut egui::Ui) {
-        let mut checked = self.manga.should_hide_cursor;
+        let mut checked = self.manga.enable_hide_cursor.is_some();
         let hide_cursor_checkbox_resp = ui.checkbox(&mut checked, "Hide");
         if hide_cursor_checkbox_resp.clicked() {
             match checked {
-                true => self.manga.should_hide_cursor = true,
+                true => self.manga.enable_hide_cursor = Some(default!()),
                 false => {
-                    self.manga.should_hide_cursor = false;
-                    self.manga.hide_cursor_anchor = None;
+                    self.manga.enable_hide_cursor = None;
                 }
             }
         }
 
         ui.spacing_mut().slider_width = SUBMENU_WIDTH_SML;
 
-        ui.add_enabled_ui(self.manga.should_hide_cursor, |ui| {
+        ui.add_enabled_ui(self.manga.enable_hide_cursor.is_some(), |ui| {
             ui.label("After:");
 
             ui.add(egui::Slider::new(&mut self.manga.hide_cursor_after, 0.0..=10.)
