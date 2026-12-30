@@ -5611,6 +5611,7 @@ impl MediaBrowser<'_> {
                             false => {
                                 let wheel_delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
                                 let equilibrium_offset = wheel_delta * self.manga.spring_damper_scroller.multiplier;
+
                                 self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
                             }
                         }
@@ -5651,11 +5652,13 @@ impl MediaBrowser<'_> {
 
                         // Snap to top of first visible page
                         if extra2_released {
+                            self.manga.spring_damper_scroller.stop();
                             equilibrium_offset += self.manga.scroll_offset.y - self.manga.view[self.manga.visible_view.start].offset;
                         }
 
                         let wheel_delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
                         equilibrium_offset += wheel_delta * self.manga.spring_damper_scroller.multiplier;
+
                         self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
 
                         (
