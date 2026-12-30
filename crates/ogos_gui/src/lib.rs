@@ -1443,14 +1443,14 @@ struct SpringDamperScroller {
     bounce_text: TextEditBufs
 }
 impl SpringDamperScroller {
-    fn step(&mut self, ui: &mut egui::Ui, dt: f32, delta: f32) {
-        self.step_mul(ui, dt, delta, self.multiplier);
-    }
-
-    fn step_mul(&mut self, ui: &mut egui::Ui, dt: f32, delta: f32, multiplier: f32) {
+    fn step(&mut self, ui: &mut egui::Ui, dt: f32, equilibrium_offset: f32) {
         const EPSILON: f32 = 0.0001;
 
-        self.equilibrium_pos -= delta * multiplier;
+        if equilibrium_offset == 0. && self.vel == 0. {
+            return
+        }
+
+        self.equilibrium_pos -= equilibrium_offset;
 
         // Force values into legal range
         let angular_frequency = self.angular_frequency.max(0.);
@@ -5538,13 +5538,6 @@ impl MediaBrowser<'_> {
             self.manga.scroll_offset.y = scroll_offset_y;
         }
 
-        // Snap to top of first visible page
-        if extra2_released {
-            let delta = self.manga.scroll_offset.y - self.manga.view[self.manga.visible_view.start].offset;
-
-            self.manga.spring_damper_scroller.step_mul(ui, dt, delta, 1.);
-        }
-
         // Toggle scroll mode
         if middle_pressed {
             self.manga.scroll_mode.toggle();
@@ -5616,8 +5609,9 @@ impl MediaBrowser<'_> {
                         match self.manga.stop_kinesis {
                             true => self.manga.spring_damper_scroller.stop(),
                             false => {
-                                let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
-                                self.manga.spring_damper_scroller.step(ui, dt, delta);
+                                let wheel_delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
+                                let equilibrium_offset = wheel_delta * self.manga.spring_damper_scroller.multiplier;
+                                self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
                             }
                         }
 
@@ -5640,7 +5634,6 @@ impl MediaBrowser<'_> {
             ScrollMode::Normal => {
                 if secondary_released && self.manga.enable_hide_cursor.is_none() {
                     ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
-
                 }
 
                 let (
@@ -5654,8 +5647,16 @@ impl MediaBrowser<'_> {
                         )
                     },
                     ScrollKind::SpringDamper => {
-                        let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
-                        self.manga.spring_damper_scroller.step(ui, dt, delta);
+                        let mut equilibrium_offset = 0.;
+
+                        // Snap to top of first visible page
+                        if extra2_released {
+                            equilibrium_offset += self.manga.scroll_offset.y - self.manga.view[self.manga.visible_view.start].offset;
+                        }
+
+                        let wheel_delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
+                        equilibrium_offset += wheel_delta * self.manga.spring_damper_scroller.multiplier;
+                        self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
 
                         (
                             ScrollSource::DRAG | ScrollSource::SCROLL_BAR,
