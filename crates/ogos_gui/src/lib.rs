@@ -197,7 +197,8 @@ mod cache {
         const MIGRATIONS: [Migration; VERSION] = [v0_to_v1];
     pub const VERSION: usize = 1;
 
-    type Migration = fn(&mut Value);
+    type Migration = fn(&mut Object);
+    type Object = Map<String, Value>;
 
     #[derive(Serialize)]
     pub struct Versioned<'a> {
@@ -206,17 +207,33 @@ mod cache {
         pub cache: &'a Cache
     }
 
-    fn v0_to_v1(cache: &mut Value) {
-        let entries = cache["entries"].as_object_mut().unwrap();
+    fn for_each_preset(cache: &mut Object, mut f: impl FnMut(&mut Object)) {
+        if let Some(entries) = cache.get_mut("entries").and_then(Value::as_object_mut) {
+            for entry in entries.values_mut() {
+                if let Some(preset) = entry.get_mut("preset").and_then(Value::as_object_mut) {
+                    f(preset);
+                }
+            }
+        }
+    }
 
-        for entry in entries.values_mut() {
-            if let Some(scale_pc) = entry.pointer_mut("/preset/scale_pc") {
+    fn v0_to_v1(cache: &mut Object) {
+        if let Some(val) = cache.remove("spring_damper") {
+            cache.insert("spring_damper_scroller".into(), val);
+        }
+
+        for_each_preset(cache, |preset| {
+            if let Some(scale_pc) = preset.get_mut("scale_pc") {
                 let old = scale_pc.as_f64().unwrap();
                 let new = (old as u32).into();
 
                 *scale_pc = new;
             }
-        }
+
+            if let Some(val) = preset.remove("should_hide_cursor") {
+                preset.insert("enable_hide_cursor".into(), val);
+            }
+        });
     }
 
     pub fn import(path: &Path) -> Res<Cache> {
@@ -232,7 +249,7 @@ mod cache {
         }
 
         for migration in MIGRATIONS[version..].iter() {
-            migration(&mut cache);
+            migration(cache.as_object_mut().unwrap());
         }
 
         let cache = from_value::<Cache>(cache)?;
@@ -275,7 +292,7 @@ struct Cache {
     scroll_kind: ScrollKind,
     #[serde(default)]
     ease_in_out_scroller: EaseInOutScrollerCache,
-    #[serde(alias = "spring_damper", default)]
+    #[serde(default)]
     spring_damper_scroller: SpringDamperScrollerCache,
     #[serde(default)]
     manga: MangaCache,
@@ -1216,7 +1233,6 @@ struct Preset {
     night_light_tint: egui::Rgba,
     white_level_pc: f32,
     background_level_pc: f32,
-    #[serde(alias = "should_hide_cursor")]
     enable_hide_cursor: bool,
     hide_cursor_after: f32,
     hide_cursor_dead_zone: f32
