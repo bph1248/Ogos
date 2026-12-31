@@ -1186,6 +1186,12 @@ struct Pivot {
 
 #[derive(Default)]
 struct PointerState {
+    primary_pressed: bool,
+    secondary_pressed: bool
+}
+
+#[derive(Default)]
+struct PointerStateManga {
     hover_pos: Option<egui::Pos2>,
     pointer_moved: bool,
     primary_down: bool,
@@ -2865,6 +2871,24 @@ fn get_dt(ui: &mut egui::Ui, window: &Arc<Window>) -> f32 {
 
 fn get_pointer_state(ui: &mut egui::Ui) -> PointerState {
     let mut pointer_state = PointerState::default();
+
+    ui.input(|state| {
+        for event in state.pointer.pointer_events.iter() {
+            if let egui::input_state::PointerEvent::Pressed { button, .. } = event {
+                match button {
+                    egui::PointerButton::Primary => pointer_state.primary_pressed = true,
+                    egui::PointerButton::Secondary => pointer_state.secondary_pressed = true,
+                    _ => ()
+                }
+            }
+        }
+
+        pointer_state
+    })
+}
+
+fn get_pointer_state_manga(ui: &mut egui::Ui) -> PointerStateManga {
+    let mut pointer_state = PointerStateManga::default();
 
     ui.input(|state| {
         pointer_state.hover_pos = state.pointer.hover_pos();
@@ -4934,6 +4958,23 @@ impl MediaBrowser<'_> {
         sort_grid_view(&mut self.grid_view, &self.grid_entries);
     }
 
+    fn stop_scroll(&mut self, ui: &mut egui::Ui) {
+        self.spring_damper_scroller.stop();
+
+        ui.input_mut(|state| {
+            state.wheel.unprocessed_wheel_delta = egui::Vec2::ZERO;
+        });
+    }
+
+    fn stop_scroll_manga(&mut self, ui: &mut egui::Ui) {
+        self.manga.spring_damper_scroller.stop();
+        self.manga.stop_kinesis = true;
+
+        ui.input_mut(|state| {
+            state.wheel.unprocessed_wheel_delta = egui::Vec2::ZERO;
+        });
+    }
+
     fn stream(&mut self, ui: &mut egui::Ui) {
         for grid_entry_i in self.stream.drop.iter() {
             let grid_entry_info = &self.grid_entries[*grid_entry_i];
@@ -5474,22 +5515,28 @@ impl MediaBrowser<'_> {
             true
         };
 
-        let dt = get_dt(ui, &self.window);
-        let WheelState {
-            wheel_delta_raw,
-            wheel_delta_smoothed
-        } = get_wheel_state(ui);
-        let PointerState {
-            hover_pos,
-            pointer_moved,
-            primary_down,
-            secondary_down,
-            primary_pressed,
-            secondary_pressed,
-            middle_pressed,
-            secondary_released,
-            extra2_released
-        } = get_pointer_state(ui);
+        let (
+            dt,
+            WheelState {
+                wheel_delta_raw,
+                wheel_delta_smoothed
+            },
+            PointerStateManga {
+                hover_pos,
+                pointer_moved,
+                primary_down,
+                secondary_down,
+                primary_pressed,
+                secondary_pressed,
+                middle_pressed,
+                secondary_released,
+                extra2_released
+            }
+        ) = (
+            get_dt(ui, &self.window),
+            get_wheel_state(ui),
+            get_pointer_state_manga(ui)
+        );
 
         // Hide cursor
         let check_hide_cursor = !(primary_down || secondary_down) && !ui.any_popup_open();
@@ -5583,18 +5630,20 @@ impl MediaBrowser<'_> {
                 }
             },
             ScrollMode::Normal if secondary_down => {
+                let stop_scroll = secondary_pressed || primary_pressed;
+                if stop_scroll { self.stop_scroll_manga(ui); }
+
                 if let Some(hover_pos) = hover_pos {
                     match secondary_pressed {
                         // Begin drag
                         true => self.manga.secondary_drag_anchor_pos = hover_pos,
                         // Dragging
-                        false => if hover_pos != self.manga.secondary_drag_anchor_pos {
+                        false => if hover_pos != self.manga.secondary_drag_anchor_pos { //$ askdjhalksjdhlaksjhd
                             ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
                         }
                     }
                 }
 
-                self.manga.stop_kinesis |= secondary_pressed;
                 let (
                     scroll_source,
                     scroll_multiplier
@@ -5606,15 +5655,10 @@ impl MediaBrowser<'_> {
                         )
                     }
                     ScrollKind::SpringDamper => {
-                        match self.manga.stop_kinesis {
-                            true => self.manga.spring_damper_scroller.stop(),
-                            false => {
-                                let wheel_delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
-                                let equilibrium_offset = wheel_delta * self.manga.spring_damper_scroller.multiplier;
+                        let wheel_delta = if self.manga.spring_damper_scroller.should_smooth && !stop_scroll { wheel_delta_smoothed } else { wheel_delta_raw };
+                        let equilibrium_offset = wheel_delta * self.manga.spring_damper_scroller.multiplier;
 
-                                self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
-                            }
-                        }
+                        self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
 
                         (
                             ScrollSource::DRAG,
@@ -5633,6 +5677,9 @@ impl MediaBrowser<'_> {
                 }
             },
             ScrollMode::Normal => {
+                let stop_scroll = secondary_released || primary_pressed;
+                if stop_scroll { self.stop_scroll_manga(ui); }
+
                 if secondary_released && self.manga.enable_hide_cursor.is_none() {
                     ui.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
                 }
@@ -5656,7 +5703,7 @@ impl MediaBrowser<'_> {
                             equilibrium_offset += self.manga.scroll_offset.y - self.manga.view[self.manga.visible_view.start].offset;
                         }
 
-                        let wheel_delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
+                        let wheel_delta = if self.manga.spring_damper_scroller.should_smooth && !stop_scroll { wheel_delta_smoothed } else { wheel_delta_raw };
                         equilibrium_offset += wheel_delta * self.manga.spring_damper_scroller.multiplier;
 
                         self.manga.spring_damper_scroller.step(ui, dt, equilibrium_offset);
@@ -6792,16 +6839,29 @@ impl MediaBrowser<'_> {
                     )
                 },
                 ScrollKind::SpringDamper => {
-                    let secondary_down = ui.input(|state| state.pointer.secondary_down());
+                    let (
+                        WheelState {
+                            wheel_delta_raw,
+                            wheel_delta_smoothed
+                        },
+                        PointerState {
+                            primary_pressed,
+                            secondary_pressed
+                        }
+                    ) = (
+                        get_wheel_state(ui),
+                        get_pointer_state(ui)
+                    );
+                    let stop_scroll = primary_pressed || secondary_pressed;
 
-                    if secondary_down {
-                        self.spring_damper_scroller.stop();
+                    if stop_scroll {
+                        self.stop_scroll(ui);
                     } else {
                         let dt = get_dt(ui, &self.window);
-                        let WheelState { wheel_delta_raw, wheel_delta_smoothed } = get_wheel_state(ui);
 
-                        let delta = if self.manga.spring_damper_scroller.should_smooth { wheel_delta_smoothed } else { wheel_delta_raw };
-                        self.spring_damper_scroller.step(ui, dt, delta);
+                        let wheel_delta = if self.manga.spring_damper_scroller.should_smooth && !stop_scroll { wheel_delta_smoothed } else { wheel_delta_raw };
+                        let equilibrium_offset = wheel_delta * self.spring_damper_scroller.multiplier;
+                        self.spring_damper_scroller.step(ui, dt, equilibrium_offset);
                     }
 
                     (
