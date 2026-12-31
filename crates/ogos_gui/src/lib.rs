@@ -1113,6 +1113,7 @@ impl Manga {
     }
 }
 
+#[derive(Default)]
 struct MangaInfo {
     scroll_kind: ScrollKind,
     ease_in_out_scroller: EaseInOutScroller,
@@ -1428,12 +1429,15 @@ struct SpringDamperScroller {
     multiplier: f32,
     pos: f32,
     vel: f32,
-    equilibrium_pos: f32, // Target
+    /// Target
+    equilibrium_pos: f32,
     displacement: f32,
     delta: f32,
 
-    angular_frequency: f32, // Omega, ω, stiffness
-    damping_ratio: f32, // Zeta, ζ, bounce reciprocal
+    /// Omega, ω, stiffness
+    angular_frequency: f32,
+    /// Zeta, ζ, bounce reciprocal
+    damping_ratio: f32,
 
     pos_pos_coef: f32,
     pos_vel_coef: f32,
@@ -4320,26 +4324,27 @@ impl MediaBrowser<'_> {
         let scroll_kind = cache.scroll_kind;
         let scroll_kind_manga = cache.manga.scroll_kind;
         let ease_in_out_scroller = cache.ease_in_out_scroller.into();
-        let ease_in_out_scroller_manga = cache.manga.ease_in_out_scroller.into();
         let spring_damper_scroller = cache.spring_damper_scroller.into();
+
+        let ease_in_out_scroller_manga = cache.manga.ease_in_out_scroller.into();
         let spring_damper_scroller_manga = cache.manga.spring_damper_scroller.into();
-        let auto_scroller = SpringDamperScroller {
+        let auto_scroller_manga = SpringDamperScroller {
             multiplier: cache.manga.auto_scroller.multiplier,
-            angular_frequency: 10.,
-            damping_ratio: 1.,
+            angular_frequency: 35.,
+            damping_ratio: 0.35,
             ..default!()
         };
-        #[cfg(feature = "dev")]
-        let dev = cache.dev.into();
-
         let manga_info = MangaInfo {
             scroll_kind: scroll_kind_manga,
             ease_in_out_scroller: ease_in_out_scroller_manga,
             spring_damper_scroller: spring_damper_scroller_manga,
-            auto_scroller,
-            stop_kinesis: false
+            auto_scroller: auto_scroller_manga,
+            ..default!()
         };
         let manga = Manga::new(manga_info);
+
+        #[cfg(feature = "dev")]
+        let dev = cache.dev.into();
 
         let scaler = Arc::new(Scaler::new(&wgpu.device));
         let (iris_ship, from_iris) = mpmc::unbounded();
